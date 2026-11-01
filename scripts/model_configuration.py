@@ -14,6 +14,8 @@ COST_FIELDS = frozenset({
     "input_cost_per_token_above_128k_tokens", "output_cost_per_token_above_128k_tokens",
     "input_cost_per_token_above_200k_tokens", "output_cost_per_token_above_200k_tokens",
     "cache_creation_input_token_cost_above_200k_tokens", "cache_read_input_token_cost_above_200k_tokens",
+    "input_cost_per_token_above_272k_tokens", "output_cost_per_token_above_272k_tokens",
+    "cache_read_input_token_cost_above_272k_tokens", "input_cost_per_token_cache_hit",
     "input_cost_per_image", "input_cost_per_image_token",
     "input_cost_per_audio_token", "output_cost_per_audio_token", "output_cost_per_reasoning_token",
     "input_cost_per_character", "output_cost_per_character",

@@ -197,6 +197,14 @@ class RefusalTests(LegacyImportCase):
         with self.subTest("entry-level secret"):
             self.assert_refused(self.legacy_with(entry={"api_key": SECRET}), "credential value")
 
+    def test_token_named_price_fields_are_prices_not_credentials(self):
+        # The contoso estate prices its GPT-5.x groups with the 272k tier and the DeepSeek cache-hit rate.
+        prices = {"input_cost_per_token_above_272k_tokens": 0.0000025, "output_cost_per_token_above_272k_tokens": 0.00002,
+                  "cache_read_input_token_cost_above_272k_tokens": 0.00000025, "input_cost_per_token_cache_hit": 0.00000002}
+        summary, fragment, _ = self.run_import(self.legacy_with(info=prices))
+        self.assertEqual(summary["errors"], [])
+        self.assertLessEqual(prices.items(), fragment["application"]["models"][0]["modelInfo"].items())
+
     def test_unsupported_shapes_are_reported(self):
         self.assert_refused(self.legacy_with({"model": "openai/gpt-4o"}), "other providers")
         self.assert_refused(self.legacy_with({"api_base": "https://aoai99-account.openai.azure.com"}), "not in the account map")

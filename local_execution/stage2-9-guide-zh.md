@@ -1869,14 +1869,14 @@ az aks start --subscription "$SUBSCRIPTION_ID" \
 
 ### 8.4 可选：以Application Gateway替代Front Door作为公网入口
 
-`parameters.edge.type`可选`frontDoor`（缺省，即上文流程）或`applicationGateway`，二选一。Application Gateway WAF_v2在目标VNet内直接访问Stage4两个私有Traefik LB，不使用Private Link Service，因此`stage9-origin`在此模式下拒绝执行。适用于需要等待首字节超过240秒的请求（Front Door对首字节固定240秒上限，Application Gateway后端超时缺省900秒、最长24小时）、或需要检查最多2MB请求体的场景；用户分布在多个国家/地区且确需全球就近接入时仍选Front Door。本期仅支持native认证、本地执行（GitHub Stage9 workflow拒绝此模式）；Admin白名单增量工具、API WSS WAF更新工具、模型同步edge证据和WAF安全探针在此模式下明确报错，尚不支持。
+`parameters.edge.type`可选`frontDoor`（缺省，即上文流程）或`applicationGateway`，二选一。Application Gateway WAF_v2在目标VNet内直接访问Stage4两个私有Traefik LB，不使用Private Link Service，因此`stage9-origin`在此模式下拒绝执行。适用于需要等待首字节超过240秒的请求（Front Door对首字节固定240秒上限，Application Gateway后端超时缺省900秒、最长24小时）的场景；用户分布在多个国家/地区且确需全球就近接入时仍选Front Door。本期仅支持native认证、本地执行（GitHub Stage9 workflow拒绝此模式）；Admin白名单增量工具、API WSS WAF更新工具、模型同步edge证据和WAF安全探针在此模式下明确报错，尚不支持。
 
 与Front Door路径的差异：
 
 - 子网：模板在目标VNet中创建专用子网（建议`/24`，不小于`/26`），挂专用NSG、不挂防火墙路由表；订阅已注册`EnableApplicationGatewayNetworkIsolation`时自动委派给`Microsoft.Network/applicationGateways`。该子网必须包含在**两个**`privateIngress.<plane>.allowedCidrs`中，否则配置校验失败；修改`allowedCidrs`会改变Stage4指纹，须先按Stage4起的标准链路重跑并在Front Door模式下确认入口正常，再切换入口类型。
 - 证书：监听器使用与Traefik相同的公有证书，另存为PKCS#12密钥`api-tls-pfx`/`admin-tls-pfx`，放在模板新建的**网关证书Vault**（`kvagw-<env>-<hash>`）中。Application Gateway读取Key Vault证书必须走“允许受信任的Microsoft服务”例外，仅有私有端点不够；为了不放宽存PEM私钥和ACME账户的证书Vault（保持`bypass=None`），网关证书Vault单独设`bypass=AzureServices`，公网仍关闭、使用私有端点。网关托管身份在该Vault获Secrets User，证书导入人/组（`certificateImporterPrincipalId`）获Secrets Officer。`stage9-edge-certificates`从证书Vault读当前PEM、生成或更新网关证书Vault中的PFX；自动API证书续期在此模式下同时写入PFX。certificate配置使用的身份若不是导入人/组（例如operator UAMI），须另行在网关证书Vault上授予Key Vault Secrets Officer，与证书Vault的授权方式相同。监听器引用无版本URI，续期后自动生效。
 - 来源绑定：网关以重写规则覆盖请求头`X-LLMGW-Edge-Id`为部署输出`edgeId`，`stage9-edge-bind`把两个Traefik业务router的`X-Azure-FDID`绑定替换为该头；直接访问私有LB而不带正确值返回404。与FDID相同，该值只证明请求经过网关，不是密钥；网络准入仍由`allowedCidrs`控制。
-- 流量开关：监听器在禁流量时挂始终Prevention、全部拦截的闸门WAF策略；release后API监听器使用API策略（canary为Detection），Admin监听器使用固定Prevention、`RemoteAddr`白名单的Admin策略。API仅6个推理路径及模型发现`/models`、`/v1/models`路由到后端（模型列表仅GET，`RateLimitModelList`按`ClientAddr`每分钟`modelListRateLimitPerMinute`次，缺省120），其余路径进入空后端池返回502。
+- 流量开关：监听器在禁流量时挂始终Prevention、全部拦截的闸门WAF策略；release后API监听器使用API策略（canary为Detection），Admin监听器使用固定Prevention、`RemoteAddr`白名单的Admin策略。API策略缺省不检查请求体（提示词中的代码、SQL会触发托管规则，见[模板说明](../infra/edge-appgw/README_ZH.md#api请求体检查)），需要时设`edge.wafApiRequestBodyCheck=true`。API仅6个推理路径及模型发现`/models`、`/v1/models`路由到后端（模型列表仅GET，`RateLimitModelList`按`ClientAddr`每分钟`modelListRateLimitPerMinute`次，缺省120），其余路径进入空后端池返回502。
 - 长连接：公网IP空闲超时30分钟、关闭HTTP/2（其前端空闲超时固定180秒）、关闭响应缓冲以逐条转发SSE。无数据等待的非流式请求最长约30分钟；Traefik与LiteLLM自身超时仍然生效。
 - DNS：`stage9-dns-publish`把两条CNAME都指向网关公网IP的`*.<region>.cloudapp.azure.com`名称；检查点与部署记录使用独立名称（`...-s9-edge-appgw`、`...-s9-dns-checkpoint-appgw`），Front Door的记录保持不变，便于回退。
 

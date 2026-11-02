@@ -145,6 +145,13 @@ class AppGatewayConfigurationTests(unittest.TestCase):
         tuned["parameters"]["edge"]["modelListRateLimitPerMinute"] = 60
         validate_config(tuned, "test")
         self.assertEqual(parameters_for(tuned, 9, "edge")[1]["parameters"]["modelListRateLimitPerMinute"], {"value": 60})
+        # API body inspection is off unless asked for; prompt exclusions only make sense with it on.
+        self.assertEqual((values["apiRequestBodyCheck"], values["wafExcludePromptFields"]), (False, False))
+        inspected = app_gateway_customer()
+        inspected["parameters"]["edge"].update(wafApiRequestBodyCheck=True, wafExcludePromptFields=True)
+        validate_config(inspected, "test")
+        inspected_values = parameters_for(inspected, 9, "edge")[1]["parameters"]
+        self.assertEqual((inspected_values["apiRequestBodyCheck"], inspected_values["wafExcludePromptFields"]), ({"value": True}, {"value": True}))
         compiled = json.loads(subprocess.run(["az", "bicep", "build", "--file", str(template), "--stdout"], capture_output=True, text=True, check=True).stdout)
         declarations = compiled["parameters"]
         self.assertFalse(set(values) - set(declarations))
@@ -168,6 +175,8 @@ class AppGatewayConfigurationTests(unittest.TestCase):
             "bad timeout": lambda config: config["parameters"]["edge"].update(requestTimeoutSeconds=30),
             "bad zones": lambda config: config["parameters"]["edge"].update(availabilityZones=["4"]),
             "prompt exclusion type": lambda config: config["parameters"]["edge"].update(wafExcludePromptFields="yes"),
+            "body check type": lambda config: config["parameters"]["edge"].update(wafApiRequestBodyCheck="false"),
+            "prompt exclusion without body check": lambda config: config["parameters"]["edge"].update(wafExcludePromptFields=True),
             "model-list rate zero": lambda config: config["parameters"]["edge"].update(modelListRateLimitPerMinute=0),
             "model-list rate too high": lambda config: config["parameters"]["edge"].update(modelListRateLimitPerMinute=10001),
             "model-list rate type": lambda config: config["parameters"]["edge"].update(modelListRateLimitPerMinute="120"),

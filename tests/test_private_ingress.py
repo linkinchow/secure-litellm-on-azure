@@ -40,6 +40,7 @@ class PrivateIngressTests(unittest.TestCase):
             self.assertFalse({"Secret", "Role", "ClusterRole"} & objects.keys())
             service = objects["Service"]
             self.assertEqual(service["metadata"]["annotations"]["service.beta.kubernetes.io/azure-load-balancer-internal"], "true")
+            self.assertEqual(service["metadata"]["annotations"]["service.beta.kubernetes.io/azure-load-balancer-tcp-idle-timeout"], "30")
             self.assertEqual([port["port"] for port in service["spec"]["ports"]], [443])
             self.assertEqual(service["spec"]["externalTrafficPolicy"], "Local")
             pod = objects["Deployment"]["spec"]["template"]["spec"]

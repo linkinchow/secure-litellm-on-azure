@@ -95,7 +95,10 @@ param maxCapacity int = 10
 @description('Seconds the gateway waits for the private ingress. Traefik and LiteLLM keep their own limits.')
 param requestTimeoutSeconds int = 900
 
-@description('Skip the managed rules for the JSON fields that carry prompt text. Code and SQL in prompts match SQL injection, XSS and command rules; paths, headers and other fields stay inspected.')
+@description('Inspect API request bodies with the managed rules. Off by default: prompts routinely carry code, SQL and shell text that match SQL injection, XSS and command rules, while the listener only admits the inference paths. URI, query string and headers stay inspected either way.')
+param apiRequestBodyCheck bool = false
+
+@description('With apiRequestBodyCheck on, skip the managed rules for the JSON fields that carry prompt text; paths, headers and other fields stay inspected.')
 param wafExcludePromptFields bool = false
 
 param tags object = {}
@@ -286,9 +289,9 @@ resource apiWaf 'Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolic
   location: location
   tags: tags
   properties: {
-    policySettings: union(policySettings, { mode: wafMode })
+    policySettings: union(policySettings, { mode: wafMode, requestBodyCheck: apiRequestBodyCheck })
     managedRules: {
-      exclusions: wafExcludePromptFields ? map(promptFields, field => { matchVariable: 'RequestArgNames', selectorMatchOperator: 'StartsWith', selector: field }) : []
+      exclusions: apiRequestBodyCheck && wafExcludePromptFields ? map(promptFields, field => { matchVariable: 'RequestArgNames', selectorMatchOperator: 'StartsWith', selector: field }) : []
       managedRuleSets: managedRuleSets
     }
     customRules: [

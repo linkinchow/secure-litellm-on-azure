@@ -131,7 +131,7 @@ def validate_templates(edge, origin):
 
 
 def validate_app_gateway_template(template):
-    for parameter in ("deployEdge", "deployGateway", "enableApiTraffic", "enableAdminTraffic", "networkIsolation", "wafExcludePromptFields"):
+    for parameter in ("deployEdge", "deployGateway", "enableApiTraffic", "enableAdminTraffic", "networkIsolation", "apiRequestBodyCheck", "wafExcludePromptFields"):
         assert template["parameters"][parameter]["defaultValue"] is False
     assert template["parameters"]["wafMode"]["defaultValue"] == "Detection"
     assert template["variables"]["gateway"] == "[and(parameters('deployEdge'), parameters('deployGateway'))]"
@@ -162,8 +162,12 @@ def validate_app_gateway_template(template):
     rate = api["customRules"][-1]
     assert rate["name"] == "RateLimitApi" and rate["priority"] == 20 and rate["ruleType"] == "RateLimitRule" and rate["groupByUserSession"] == [{"groupByVariables": [{"variableName": "ClientAddr"}]}]
     model_list_parameter(template)
+    # Only the API policy may turn body inspection off; Admin and the traffic gate keep the shared settings.
+    assert template["variables"]["policySettings"]["requestBodyCheck"] is True
+    assert "parameters('apiRequestBodyCheck')" in api["policySettings"]
     admin = policies["[variables('adminWafName')]"]
     assert "'Prevention'" in admin["policySettings"]
+    assert all("requestBodyCheck" not in policy["policySettings"] for name, policy in policies.items() if name != "[variables('apiWafName')]")
     assert [rule["name"] for rule in admin["customRules"]] == ["BlockUnapprovedAdminSources", "BlockUnsafeMethods", "RateLimitAdmin"]
     assert admin["customRules"][0]["matchConditions"] == [{"matchVariables": [{"variableName": "RemoteAddr"}], "operator": "IPMatch", "negationConditon": True, "matchValues": "[parameters('adminAllowedCidrs')]"}]
     gate = policies["[variables('gateWafName')]"]

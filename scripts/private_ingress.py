@@ -24,6 +24,9 @@ FRONT_DOOR_HEADER = "X-Azure-FDID"
 APP_GATEWAY_HEADER = "X-LLMGW-Edge-Id"
 # Header the private ingress requires from its public edge, and the pod annotation recording it.
 EDGE_HEADERS = {FRONT_DOOR_HEADER: "llmgw/front-door-id", APP_GATEWAY_HEADER: "llmgw/edge-id"}
+# Azure Load Balancer resets flows idle for 4 minutes by default; a non-streaming call that thinks longer than that
+# would come back as an edge 502. 30 minutes matches the Application Gateway public IP and stays above the 900 s backend timeout.
+LOAD_BALANCER_IDLE_TIMEOUT_MINUTES = "30"
 EDGE_BINDING = re.compile(r"HeaderRegexp\(`(X-Azure-FDID|X-LLMGW-Edge-Id)`,\s*`\(\?i\)\^([a-fA-F0-9-]+)\$`\)")
 
 
@@ -216,7 +219,7 @@ def render_ingress(config, plane, image, ranges):
         {"apiVersion": "v1", "kind": "ConfigMap", "metadata": metadata, "data": {"routes.yaml": yaml.safe_dump(dynamic, sort_keys=False)}},
         {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": metadata, "spec": {"replicas": 2, "selector": {"matchLabels": labels}, "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}, "template": {"metadata": {"labels": labels}, "spec": pod}}},
         {"apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "metadata": metadata, "spec": {"minAvailable": 1, "selector": {"matchLabels": labels}}},
-        {"apiVersion": "v1", "kind": "Service", "metadata": {**metadata, "annotations": {"service.beta.kubernetes.io/azure-load-balancer-internal": "true", "service.beta.kubernetes.io/azure-load-balancer-internal-subnet": network["ingressSubnetName"]}}, "spec": {"type": "LoadBalancer", "externalTrafficPolicy": "Local", "loadBalancerSourceRanges": allowed, "selector": labels, "ports": [{"name": "https", "port": 443, "targetPort": "https", "protocol": "TCP"}]}},
+        {"apiVersion": "v1", "kind": "Service", "metadata": {**metadata, "annotations": {"service.beta.kubernetes.io/azure-load-balancer-internal": "true", "service.beta.kubernetes.io/azure-load-balancer-internal-subnet": network["ingressSubnetName"], "service.beta.kubernetes.io/azure-load-balancer-tcp-idle-timeout": LOAD_BALANCER_IDLE_TIMEOUT_MINUTES}}, "spec": {"type": "LoadBalancer", "externalTrafficPolicy": "Local", "loadBalancerSourceRanges": allowed, "selector": labels, "ports": [{"name": "https", "port": 443, "targetPort": "https", "protocol": "TCP"}]}},
         {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": metadata, "spec": {
             "podSelector": {"matchLabels": labels}, "policyTypes": ["Ingress", "Egress"],
             "ingress": [{"from": [{"ipBlock": {"cidr": cidr}} for cidr in allowed], "ports": [{"protocol": "TCP", "port": 8443}]}],

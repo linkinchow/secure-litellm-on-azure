@@ -229,7 +229,7 @@ def configuration_checks(config, evidence, ingress, edge_output):
     evidence.record("admin_listener_isolation", isolated, {"pathMaps": maps})
 
     evidence.record("waf_detection_review", api_policy["policySettings"]["mode"] == "Detection",
-                    {"mode": api_policy["policySettings"]["mode"], "managedRules": [f'{item["ruleSetType"]} {item["ruleSetVersion"]}' for item in api_policy["managedRules"]["managedRuleSets"]],
+                    {"mode": api_policy["policySettings"]["mode"], "requestBodyCheck": api_policy["policySettings"].get("requestBodyCheck"), "managedRules": [f'{item["ruleSetType"]} {item["ruleSetVersion"]}' for item in api_policy["managedRules"]["managedRuleSets"]],
                      "customRules": [f'{rule["priority"]} {rule["name"]} {rule["action"]}' for rule in api_policy.get("customRules", [])]})
 
     backup = az(config, "postgres", "flexible-server", "list", "--resource-group", group, "--query", "[0].backup.backupRetentionDays")

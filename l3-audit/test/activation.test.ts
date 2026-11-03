@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sha } from '../src/record.js';
 import { parse as yamlParse } from 'yaml';
-import { privateApiOrigin } from '../src/activation.js';
+import { apiHostPrefix, privateApiOrigin } from '../src/activation.js';
 
 const execute = promisify(execFile);
 test('AKS API normalization equates default HTTPS port and root only, not different endpoints', () => {
@@ -24,6 +24,15 @@ test('AKS API normalization equates default HTTPS port and root only, not differ
   }
   const other = origin.replace('synthetic.id', 'different.id');
   assert.notEqual(privateApiOrigin(other, 'aks-test'), privateApiOrigin(origin, 'aks-test'));
+});
+test('AKS API host is matched on the DNS prefix, falling back to the cluster name', () => {
+  const aks = (stage4Aks: Record<string, unknown>) => ({ parameters: { platform: { stage4Aks } } });
+  const host = 'https://aks-litellm-contoso-a1b2c3d4.id.privatelink.westus3.azmk8s.io';
+  const prefixed = aks({ name: 'aks-litellm-contoso-wus3', dnsPrefix: 'aks-litellm-contoso' });
+  assert.equal(apiHostPrefix(prefixed), 'aks-litellm-contoso');
+  assert.equal(privateApiOrigin(host, apiHostPrefix(prefixed)), host);
+  assert.throws(() => privateApiOrigin(host, 'aks-litellm-contoso-wus3'));
+  assert.equal(apiHostPrefix(aks({ name: 'aks-test' })), 'aks-test');
 });
 test('real activation CLI validates approval, blocks stale state and re-applies only the runtime config volume as the platform', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'l3-activation-'));

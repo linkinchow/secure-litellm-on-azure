@@ -129,6 +129,11 @@ interface Plan {
   version: 1; enabled: boolean; sourceSha: string; configSha: string;
   kubeconfig: string; expectedServer: string; before: Snapshot; desired: Document; activation: Activation;
 }
+// AKS names the private API host after the DNS prefix, which can differ from the cluster name.
+export function apiHostPrefix(config: Record<string, unknown>): unknown {
+  const aks = object(object(object(config.parameters).platform).stage4Aks);
+  return aks.dnsPrefix ?? aks.name;
+}
 export function privateApiOrigin(value: unknown, cluster: unknown): string {
   if (typeof value !== 'string' || value.trim() !== value || !/^https:\/\/[a-zA-Z0-9.-]+(?::443)?\/?$/.test(value)
     || typeof cluster !== 'string' || !/^[a-zA-Z0-9-]+$/.test(cluster)) {
@@ -148,7 +153,7 @@ async function main(): Promise<void> {
     throw new Error('Use activation.js plan|execute CFG KUBECONFIG EXPECTED_SERVER PLAN enable|disable [SHA256]');
   }
   const configText = await readFile(configPath, 'utf8'), config = object(JSON.parse(configText));
-  const cluster = object(object(object(config.parameters).platform).stage4Aks).name;
+  const cluster = apiHostPrefix(config);
   const approvedServer = privateApiOrigin(expectedServer, cluster);
   const native = object(object(config.application).authentication).mode === 'native';
   const selected = object(config.l3Audit).enabled === true;

@@ -108,8 +108,9 @@ def admin_session_key(admin, password, username):
     payload = token.split(".")[1]
     return login.status_code, json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["key"]
 
-def spend_log_count(admin, session_key):
-    response = admin.request("GET", "/spend/logs", headers={"Authorization": f"Bearer {session_key}"}, timeout=120)
+def spend_log_count(admin, session_key, api_key):
+    # Count only the pilot key's rows: the unfiltered list stops at 10,000, so a migrated estate never shows the new row.
+    response = admin.request("GET", "/spend/logs", headers={"Authorization": f"Bearer {session_key}"}, params={"api_key": api_key}, timeout=120)
     return response.status_code, (len(response.json()) if response.ok and isinstance(response.json(), list) else None)
 
 def live_checks(config, evidence, keys):
@@ -177,10 +178,10 @@ def live_checks(config, evidence, keys):
              "adminPlaneWithoutHeader": raw_admin.request("GET", "/spend/logs", timeout=30).status_code}
     spend = {}
     if session_key:
-        audit["adminSpendLogs"], before = spend_log_count(admin, session_key)
+        audit["adminSpendLogs"], before = spend_log_count(admin, session_key, full["key"])
         api.request("POST", "/v1/responses", headers=bearer(full["key"]), json=responses_body(model))
         time.sleep(75)  # LiteLLM writes Spend Logs in batches.
-        _, after = spend_log_count(admin, session_key)
+        _, after = spend_log_count(admin, session_key, full["key"])
         spend = {"rowsBefore": before, "rowsAfter": after}
         del session_key
     evidence.record("native_audit_access", audit.get("adminSpendLogs") == 200 and audit["apiSpendLogsWithKey"] == 404 and audit["adminPlaneWithoutHeader"] == 404, audit)

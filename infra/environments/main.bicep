@@ -220,6 +220,7 @@ module containerRegistry '../modules/container-registry/main.bicep' = if (deploy
     environmentName: environmentName
     publicNetworkAccess: containerRegistryPublicNetworkAccess
     tags: tags
+    logAnalyticsWorkspaceId: logAnalyticsWorkspace.id
   }
 }
 

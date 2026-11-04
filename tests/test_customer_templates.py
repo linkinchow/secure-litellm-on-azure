@@ -73,6 +73,42 @@ class CustomerTemplateTests(unittest.TestCase):
                 self.assertEqual(properties["privateEndpointNetworkPolicies"], "Enabled")
                 self.assertEqual(properties["privateLinkServiceNetworkPolicies"], "Disabled" if parameter == "ingressSubnetName" else "Enabled")
 
+    def test_diagnostic_settings_drop_kube_audit_and_cover_registry_and_l3_storage(self):
+        def settings(path):
+            compiled = json.loads(subprocess.run(["az", "bicep", "build", "--file", str(ROOT / path), "--stdout"], capture_output=True, text=True, check=True).stdout)
+            found = {}
+
+            def walk(template):
+                resources = template["resources"]
+                for resource in resources.values() if isinstance(resources, dict) else resources:
+                    if resource["type"] == "Microsoft.Insights/diagnosticSettings":
+                        found[resource["name"]] = resource["properties"]
+                    if resource["type"] == "Microsoft.Resources/deployments":
+                        walk(resource["properties"]["template"])
+            walk(compiled)
+            return found
+
+        # Log categories come from for-expressions, which compile to copy loops, so they are checked in the serialized properties.
+        def categories(properties, key):
+            return sorted(item["category"] for item in properties[key])
+
+        platform = settings("infra/environments/main.bicep")
+        aks = platform["send-aks-control-plane-to-log-analytics"]
+        aks_template = (ROOT / "infra/modules/private-aks/main.bicep").read_text()
+        self.assertNotIn("allLogs", aks_template)
+        self.assertNotIn("'kube-audit'", aks_template)
+        for category in ("kube-apiserver", "kube-audit-admin", "kube-controller-manager", "kube-scheduler", "cluster-autoscaler", "guard"):
+            self.assertIn(f"'{category}'", aks_template)
+        self.assertEqual(categories(aks, "metrics"), ["AllMetrics"])
+        registry = platform["send-registry-audit-to-log-analytics"]
+        self.assertIn("ContainerRegistryLoginEvents", json.dumps(registry))
+        self.assertIn("ContainerRegistryRepositoryEvents", json.dumps(registry))
+        self.assertEqual(categories(registry, "metrics"), ["AllMetrics"])
+        l3 = settings("infra/optional-l3/main.bicep")["l3-storage-access-audit"]
+        for category in ("StorageRead", "StorageWrite", "StorageDelete"):
+            self.assertIn(category, json.dumps(l3))
+        self.assertEqual(categories(l3, "metrics"), ["Transaction"])
+
     def test_aks_ingress_role_parameters_are_derived_from_stage4_platform(self):
         config = example_customer()
         template, document = parameters_for(config, 4, "aks-ingress-role")

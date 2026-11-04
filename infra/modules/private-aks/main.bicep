@@ -73,6 +73,14 @@ param tags object = {}
 
 var poolZones = empty(availabilityZones) ? null : availabilityZones
 var minimumNodeCount = max(2, length(availabilityZones))
+var aksControlPlaneLogCategories = [
+  'kube-apiserver'
+  'kube-audit-admin'
+  'kube-controller-manager'
+  'kube-scheduler'
+  'cluster-autoscaler'
+  'guard'
+]
 
 resource cluster 'Microsoft.ContainerService/managedClusters@2025-01-01' = {
   name: name
@@ -230,12 +238,11 @@ resource clusterDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-pr
   properties: {
     workspaceId: logAnalyticsWorkspaceId
     logAnalyticsDestinationType: 'Dedicated'
-    logs: [
-      {
-        categoryGroup: 'allLogs'
-        enabled: true
-      }
-    ]
+    // kube-audit records every read and runs to gigabytes a day; kube-audit-admin keeps the writes.
+    logs: [for category in aksControlPlaneLogCategories: {
+      category: category
+      enabled: true
+    }]
     metrics: [
       {
         category: 'AllMetrics'

@@ -20,6 +20,9 @@ param publicNetworkAccess string = 'Disabled'
 @description('Resource tags.')
 param tags object = {}
 
+@description('Log Analytics workspace for registry login and repository events; empty skips the diagnostic setting.')
+param logAnalyticsWorkspaceId string = ''
+
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   name: name
   location: location
@@ -56,6 +59,17 @@ resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
     }
     publicNetworkAccess: publicNetworkAccess
     zoneRedundancy: 'Disabled'
+  }
+}
+
+resource registryDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (!empty(logAnalyticsWorkspaceId)) {
+  scope: registry
+  name: 'send-registry-audit-to-log-analytics'
+  properties: {
+    workspaceId: logAnalyticsWorkspaceId
+    logAnalyticsDestinationType: 'Dedicated'
+    logs: [for category in ['ContainerRegistryLoginEvents', 'ContainerRegistryRepositoryEvents']: { category: category, enabled: true }]
+    metrics: [{ category: 'AllMetrics', enabled: true }]
   }
 }
 

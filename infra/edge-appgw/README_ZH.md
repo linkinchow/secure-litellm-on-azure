@@ -42,6 +42,7 @@ API策略缺省关闭请求体检查（`requestBodyCheck=false`），托管规�
 
 ## 已知限制
 
+- Admin公网开放：用户需要自助登录管理界面而又给不出来源IP时，设`edge.adminPublicAccess=true`并把`adminAllowedCidrs`写成`["0.0.0.0/0"]`（只接受这一项，缺开关时仍按“公网、不宽于/24”校验）。Admin WAF的`RemoteAddr`规则、Prevention模式、TRACE/TRACK拦截和`adminRateLimitPerMinute`限速都保留，访问控制落在LiteLLM原生登录上；发布报告带`adminPublicAccess`，与配置不一致时release拒绝。仅Application Gateway入口支持。
 - 本期仅native认证、本地执行；Admin白名单增量工具、API WSS WAF更新工具、模型同步edge证据、WAF安全探针尚不支持本模式，调用时报错。
 - 子网大小创建后不可更改。
 - Detection模式下方法类自定义规则和限流只记录；路径白名单与Traefik路由不受WAF模式影响。

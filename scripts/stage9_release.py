@@ -99,7 +99,10 @@ def validate_release(config: dict, now: datetime | None = None, required_approve
             front_door_private_link_location(origin.get("privateLinkLocation"))
         if origins["API"]["privateLinkServiceId"].lower() == origins["Admin"]["privateLinkServiceId"].lower():
             raise ValueError("API and Admin releases require separate Private Link Services")
-    admin_source_cidrs(config.get("adminAllowedCidrs"))
+    public = config.get("adminPublicAccess", False)
+    if not isinstance(public, bool) or (public and edge_type != "applicationGateway"):
+        raise ValueError("adminPublicAccess must be a boolean and is supported on the Application Gateway edge only")
+    admin_source_cidrs(config.get("adminAllowedCidrs"), public)
     if not config.get("logAnalyticsWorkspaceName") or "REPLACE" in config["logAnalyticsWorkspaceName"]:
         raise ValueError("An explicit diagnostics workspace is required")
     if type(config.get("rateLimitPerMinute")) is not int or not 1 <= config["rateLimitPerMinute"] <= 100000:

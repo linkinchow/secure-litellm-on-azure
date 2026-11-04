@@ -11,10 +11,10 @@ EDGE_TYPES = ("frontDoor", "applicationGateway")
 FRONT_DOOR_HEADER = "X-Azure-FDID"
 APP_GATEWAY_HEADER = "X-LLMGW-Edge-Id"
 APP_GATEWAY_REQUIRED = {"type", "adminAllowedCidrs", "logAnalyticsWorkspaceName", "subnetName", "subnetPrefix"}
-APP_GATEWAY_OPTIONAL = {"rateLimitPerMinute", "adminRateLimitPerMinute", "modelListRateLimitPerMinute", "availabilityZones", "minCapacity", "maxCapacity", "requestTimeoutSeconds", "wafApiRequestBodyCheck", "wafExcludePromptFields"}
+APP_GATEWAY_OPTIONAL = {"adminPublicAccess", "rateLimitPerMinute","adminRateLimitPerMinute", "modelListRateLimitPerMinute", "availabilityZones", "minCapacity", "maxCapacity", "requestTimeoutSeconds", "wafApiRequestBodyCheck", "wafExcludePromptFields"}
 APP_GATEWAY_ONLY = {"subnetName", "subnetPrefix", "availabilityZones", "minCapacity", "maxCapacity", "requestTimeoutSeconds", "wafApiRequestBodyCheck", "wafExcludePromptFields"}
 FRONT_DOOR_ONLY = {"privateOrigin", "adminPrivateOrigin"}
-DEFAULTS = {"rateLimitPerMinute": 600, "adminRateLimitPerMinute": 120, "modelListRateLimitPerMinute": MODEL_LIST_RATE_LIMIT, "availabilityZones": ["1", "2", "3"], "minCapacity": 2, "maxCapacity": 10, "requestTimeoutSeconds": 900, "wafApiRequestBodyCheck": False, "wafExcludePromptFields": False}
+DEFAULTS = {"adminPublicAccess": False, "rateLimitPerMinute": 600, "adminRateLimitPerMinute": 120, "modelListRateLimitPerMinute": MODEL_LIST_RATE_LIMIT, "availabilityZones": ["1", "2", "3"], "minCapacity": 2, "maxCapacity": 10, "requestTimeoutSeconds": 900, "wafApiRequestBodyCheck": False, "wafExcludePromptFields": False}
 SSL_POLICY = "AppGwSslPolicy20220101S"
 # Public IP names with domainNameLabelScope carry a hash label and, in some regions, a sysgen label.
 FQDN_PATTERN = r"[a-z0-9-]+(?:\.[a-z0-9]+)?\.{location}(?:\.sysgen)?\.cloudapp\.azure\.com"
@@ -133,7 +133,7 @@ def template_parameters(config):
     network = config["parameters"]["platform"]["stage4Network"]
     secrets = certificate_secret_names()
     return {
-        "adminAllowedCidrs": admin_source_cidrs(settings["adminAllowedCidrs"]),
+        "adminAllowedCidrs": admin_source_cidrs(settings["adminAllowedCidrs"], settings["adminPublicAccess"]),
         "logAnalyticsWorkspaceName": settings["logAnalyticsWorkspaceName"],
         "rateLimitPerMinute": settings["rateLimitPerMinute"], "adminRateLimitPerMinute": settings["adminRateLimitPerMinute"], "modelListRateLimitPerMinute": settings["modelListRateLimitPerMinute"],
         "virtualNetworkName": network["virtualNetworkName"], "subnetName": settings["subnetName"], "subnetPrefix": settings["subnetPrefix"],
@@ -234,7 +234,7 @@ def deployed_app_gateway(config, azure):
     identifier = edge.get("edgeId")
     require(isinstance(identifier, str) and UUID(identifier).int != 0 and edge.get("edgeHeader") == APP_GATEWAY_HEADER, "Application Gateway edge identity output is invalid")
     from scripts.customer_migration import admin_source_cidrs
-    require(edge.get("adminAllowedCidrs") == admin_source_cidrs(settings["adminAllowedCidrs"]), "Deployed Admin source-IP allowlist differs from the customer configuration")
+    require(edge.get("adminAllowedCidrs") == admin_source_cidrs(settings["adminAllowedCidrs"], settings["adminPublicAccess"]), "Deployed Admin source-IP allowlist differs from the customer configuration")
     require(re.fullmatch(FQDN_PATTERN.format(location=re.escape(config["location"])), edge.get("publicIpFqdn", "")) is not None, "Application Gateway public IP has no reviewed DNS name")
     live = azure.scoped(["resource", "show", "--ids", gateway_id, "--api-version", "2024-05-01"])
     require(live.get("id", "").lower() == gateway_id.lower(), "Azure returned a different Application Gateway")

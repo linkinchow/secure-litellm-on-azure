@@ -357,8 +357,10 @@ def prepare_allowlist_template(config, edge, azure, directory, parameters):
 
 def _app_gateway_release_checks(config, resolved, release, revision, azure, directory):
     edge = resolved["parameters"]["edge"]
-    from scripts.customer_migration import admin_source_cidrs
-    require(release["adminAllowedCidrs"] == admin_source_cidrs(edge["adminAllowedCidrs"]), "Release Admin source-IP allowlist differs from the reviewed edge")
+    from scripts.customer_migration import admin_public_access, admin_source_cidrs
+    public = admin_public_access(edge)
+    require(release.get("adminPublicAccess", False) is public, "Release public Admin access decision differs from the reviewed edge")
+    require(release["adminAllowedCidrs"] == admin_source_cidrs(edge["adminAllowedCidrs"], public), "Release Admin source-IP allowlist differs from the reviewed edge")
     require(release["logAnalyticsWorkspaceName"] == edge["logAnalyticsWorkspaceName"] and release["rateLimitPerMinute"] == edge.get("rateLimitPerMinute", 600) and release["adminRateLimitPerMinute"] == edge.get("adminRateLimitPerMinute", 120) and release.get("modelListRateLimitPerMinute", MODEL_LIST_RATE_LIMIT) == edge.get("modelListRateLimitPerMinute", MODEL_LIST_RATE_LIMIT), "Release logging/rate configuration mismatch")
     from scripts.app_gateway import APP_GATEWAY_HEADER, deployment_output, require_backend_health
     previous_edge = deployment_output(config, azure)

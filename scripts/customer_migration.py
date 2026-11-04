@@ -55,7 +55,7 @@ COMPONENTS = {
     "proxy-foundation": (7, "proxy-foundation", set()),
     "audit": (8, "audit-storage", {"storageAccountName", "virtualNetworkName", "privateEndpointSubnetName", "logAnalyticsWorkspaceName", "cmkVaultName", "cmkKeyName", "writerPrincipalId", "readerPrincipalId", "retentionPrincipalId", "recoveryPrincipalId"}),
     "origin": (9, "edge-origin", {"privateLinkServiceName", "adminPrivateLinkServiceName", "virtualNetworkName", "ingressSubnetName", "apiLoadBalancer", "adminLoadBalancer"}),
-    "edge": (9, "edge", {"type", "privateOrigin", "adminPrivateOrigin", "adminAllowedCidrs", "logAnalyticsWorkspaceName", "rateLimitPerMinute", "adminRateLimitPerMinute", "modelListRateLimitPerMinute", "subnetName", "subnetPrefix", "availabilityZones", "minCapacity", "maxCapacity", "requestTimeoutSeconds", "wafApiRequestBodyCheck", "wafExcludePromptFields"}),
+    "edge": (9, "edge", {"type", "privateOrigin", "adminPrivateOrigin", "adminAllowedCidrs", "adminPublicAccess","logAnalyticsWorkspaceName", "rateLimitPerMinute", "adminRateLimitPerMinute", "modelListRateLimitPerMinute", "subnetName", "subnetPrefix", "availabilityZones", "minCapacity", "maxCapacity", "requestTimeoutSeconds", "wafApiRequestBodyCheck", "wafExcludePromptFields"}),
 }
 REQUIRED = {
     "bootstrap": set(),
@@ -213,7 +213,22 @@ def configured(value):
     return value is not None
 
 
-def admin_source_cidrs(value):
+PUBLIC_ADMIN_SOURCE = "0.0.0.0/0"
+
+
+def admin_public_access(edge):
+    """The explicit edge.adminPublicAccess opt-in; Application Gateway only, where the Admin WAF then matches every IPv4 source."""
+    value = edge.get("adminPublicAccess", False)
+    require(isinstance(value, bool), "adminPublicAccess must be true or false")
+    require(not value or edge.get("type") == "applicationGateway", "Public Admin access is supported on the Application Gateway edge only")
+    return value
+
+
+def admin_source_cidrs(value, public_access=False):
+    if public_access:
+        # The Admin WAF keeps its source-IP rule, Prevention mode and rate limit; native login is the access control.
+        require(value == [PUBLIC_ADMIN_SOURCE], "Public Admin access requires adminAllowedCidrs to be exactly ['0.0.0.0/0']")
+        return [PUBLIC_ADMIN_SOURCE]
     require(isinstance(value, list) and 1 <= len(value) <= 32, "Admin access requires one to 32 explicit public source CIDRs")
     networks = []
     for item in value:
@@ -361,7 +376,7 @@ def validate_config(config, environment):
     validate_hub(config)
     edge = config["parameters"].get("edge")
     if edge is not None and "adminAllowedCidrs" in edge and configured(edge["adminAllowedCidrs"]):
-        admin_source_cidrs(edge["adminAllowedCidrs"])
+        admin_source_cidrs(edge["adminAllowedCidrs"], admin_public_access(edge))
     if edge is not None:
         from scripts.app_gateway import validate_edge_type
         validate_edge_type(config)

@@ -163,6 +163,32 @@ class AppGatewayConfigurationTests(unittest.TestCase):
         self.assertIn("origin_tls_private_backend", checks)
         self.assertNotIn("origin_tls_private_link", checks)
 
+    def test_public_admin_access_is_an_explicit_application_gateway_opt_in(self):
+        config = app_gateway_customer()
+        config["parameters"]["edge"]["adminAllowedCidrs"] = ["0.0.0.0/0"]
+        with self.assertRaisesRegex(MigrationError, "public and no broader"):
+            validate_config(config, "test")
+        config["parameters"]["edge"]["adminPublicAccess"] = True
+        validate_config(config, "test")
+        values = parameters_for(config, 9, "edge")[1]["parameters"]
+        self.assertEqual(values["adminAllowedCidrs"], {"value": ["0.0.0.0/0"]})
+        self.assertNotIn("adminPublicAccess", values)
+        edge = gateway_output(config, adminAllowedCidrs=["0.0.0.0/0"])
+        self.assertEqual(deployed_app_gateway(config, FakeAzure(config, edge))["adminAllowedCidrs"], ["0.0.0.0/0"])
+        for value in (["20.30.40.50/32"], ["0.0.0.0/0", "20.30.40.50/32"], ["0.0.0.0/1"]):
+            mixed = copy.deepcopy(config)
+            mixed["parameters"]["edge"]["adminAllowedCidrs"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(MigrationError, "exactly"):
+                validate_config(mixed, "test")
+        loose = copy.deepcopy(config)
+        loose["parameters"]["edge"]["adminPublicAccess"] = "true"
+        with self.assertRaisesRegex(MigrationError, "true or false"):
+            validate_config(loose, "test")
+        front_door = native_customer()
+        front_door["parameters"]["edge"]["adminPublicAccess"] = True
+        with self.assertRaisesRegex(MigrationError, "Application Gateway edge only"):
+            validate_config(front_door, "test")
+
     def test_invalid_application_gateway_configurations_are_rejected(self):
         cases = {
             "Front Door private origins": lambda config: config["parameters"]["edge"].update(privateOrigin={}),
@@ -319,7 +345,11 @@ class AppGatewayRuntimeTests(unittest.TestCase):
         self.assertNotIn("private_link_approval", required)
         with self.assertRaisesRegex(ValueError, "Missing passing evidence"):
             validate_release(report)
-        for change, message in (({"edgeId": ""}, "Application Gateway edge ID"), ({"frontDoorId": FRONT_DOOR_ID}, "no Private Link origins or Front Door ID")):
+        for change, message in (({"edgeId": ""}, "Application Gateway edge ID"), ({"frontDoorId": FRONT_DOOR_ID}, "no Private Link origins or Front Door ID"),
+                                ({"adminAllowedCidrs": ["0.0.0.0/0"]}, "public and no broader"), ({"adminPublicAccess": "true"}, "boolean"),
+                                ({"adminPublicAccess": True}, "exactly"),
+                                # The public decision passes the source check and the release still needs its evidence.
+                                ({"adminPublicAccess": True, "adminAllowedCidrs": ["0.0.0.0/0"]}, "Missing passing evidence")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
                 validate_release({**report, **change})
         from scripts.stage9_release import generate

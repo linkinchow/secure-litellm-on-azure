@@ -69,6 +69,7 @@ def generate_report(config, settings, revision, change_ticket, approvers, azure,
         **({"edgeType": "applicationGateway", "edgeId": live["edgeId"]} if app_gateway else {
             "privateOrigin": live["privateOrigin"], "adminPrivateOrigin": live["adminPrivateOrigin"], "frontDoorId": live["frontDoorId"]}),
         "adminAllowedCidrs": live["adminAllowedCidrs"] if app_gateway else parameters["adminAllowedCidrs"],
+        **({"adminPublicAccess": True} if app_gateway and parameters.get("adminPublicAccess") is True else {}),
         "logAnalyticsWorkspaceName": parameters["logAnalyticsWorkspaceName"],
         "rateLimitPerMinute": parameters.get("rateLimitPerMinute", 600),
         "adminRateLimitPerMinute": parameters.get("adminRateLimitPerMinute", 120),

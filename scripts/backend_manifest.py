@@ -37,9 +37,20 @@ def application_authentication(config):
     return authentication
 
 
+# LiteLLM serves Swagger UI at /, ReDoc at /redoc and the schema at /openapi.json unless these are set.
+API_DOC_SWITCHES = ("NO_DOCS", "NO_REDOC", "NO_OPENAPI")
+
+
+def api_docs_enabled(config):
+    value = config.get("application", {}).get("apiDocs", True)
+    require(type(value) is bool, "application.apiDocs must be true or false")
+    return value
+
+
 def application_settings(config):
     settings = config.get("application", {})
-    require(isinstance(settings, dict) and {"backendImage", "models"}.issubset(settings) and not set(settings) - {"backendImage", "models", "authentication", "runtimeSettings"}, "application requires backendImage and models")
+    require(isinstance(settings, dict) and {"backendImage", "models"}.issubset(settings) and not set(settings) - {"backendImage", "models", "authentication", "runtimeSettings", "apiDocs"}, "application requires backendImage and models")
+    api_docs_enabled(config)
     overrides = runtime_overrides(config)
     require("disable_env_credential_login" not in overrides.get("general_settings", {})
             or application_authentication(config)["mode"] == "native",
@@ -107,6 +118,8 @@ def render_backend_manifest(config, platform, versions, host, endpoint_subnet):
     environment = {"LLMGW_BACKEND_SECRETS_DIR": "/mnt/backend-secrets", "LLMGW_GATEWAY_AUTH_MODE": authentication["mode"], "LLMGW_TRUSTED_PROXY_CIDRS": str(pod_network), "AZURE_DATABASE_URL_TEMPLATE": database_template, "REDIS_HOST": redis, "REDIS_PORT": "10000", "REDIS_USERNAME": platform["workloadIdentityPrincipalId"], "STORE_MODEL_IN_DB": "false"}
     if authentication["mode"] == "native":
         environment["LLMGW_NATIVE_ADMIN_USERNAME"] = authentication["adminUsername"]
+    if not api_docs_enabled(config):
+        environment.update({name: "True" for name in API_DOC_SWITCHES})
     container["env"] = [{"name": name, "value": value} for name, value in environment.items()]
     container["lifecycle"]["preStop"]["exec"]["command"] = ["/bin/sh", "-c", "sleep 30"]
     container["volumeMounts"].extend(copy.deepcopy(access["deploymentPatch"]["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]))

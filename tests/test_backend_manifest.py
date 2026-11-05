@@ -91,6 +91,17 @@ class BackendManifestTests(unittest.TestCase):
         next(item for item in conflicting if item["kind"] == "Deployment")["spec"]["replicas"] = 2
         with self.assertRaisesRegex(ValueError, "HPA ownership"):
             check_application(conflicting, 6, config)
+        self.assertFalse({"NO_DOCS", "NO_REDOC", "NO_OPENAPI"} & set(environment))
+        closed = copy.deepcopy(config)
+        closed["application"]["apiDocs"] = False
+        closed_deployment = next(item for item in render_backend_manifest(closed, platform, versions, "synthetic.postgres.database.azure.com", "10.30.8.0/24") if item["kind"] == "Deployment")
+        closed_environment = {item["name"]: item["value"] for item in closed_deployment["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual({name: closed_environment.get(name) for name in ("NO_DOCS", "NO_REDOC", "NO_OPENAPI")}, {"NO_DOCS": "True", "NO_REDOC": "True", "NO_OPENAPI": "True"})
+        for value in ("false", 0, None):
+            invalid = copy.deepcopy(config)
+            invalid["application"]["apiDocs"] = value
+            with self.subTest(apiDocs=value), self.assertRaisesRegex(ValueError, "apiDocs"):
+                application_settings(invalid)
         for authentication in ({"mode": "native"}, {"mode": "native", "adminUsername": "bad name"}, {"mode": "other"}):
             invalid = copy.deepcopy(config)
             invalid["application"]["authentication"] = authentication

@@ -166,3 +166,7 @@ UI 对 readiness details 有缓存，更新后可以重新登录或等待缓存�
 
 回退关闭登录的变更会重新开启共享环境凭据入口，应明确审查该安全影响。
 不自动删除历史 ConfigMap、不旋转 Master Key/Salt/UI_PASSWORD、不触碰 Private Endpoint、DNS、角色或 WAF。
+
+## 关闭 API 文档接口
+
+LiteLLM 默认在 `/` 提供 Swagger UI、在 `/redoc` 提供 ReDoc、在 `/openapi.json` 提供完整接口描述。API 平面只放行推理和模型列表路径，这些地址在网关即被拒绝；Admin 平面转发全部路径，因此可直接访问。需要关闭时在 `$CFG` 设置 `application.apiDocs=false`（缺省 `true`，已有环境不变），Stage6 会给后端加 `NO_DOCS`、`NO_REDOC`、`NO_OPENAPI`，三个地址均返回 404，对所有入口（含私网直连）生效。该字段属于 `application`，修改后按标准链路从 `stage4-private-ingress` 重跑到 `stage9-edge-bind`。原生管理界面个别页面会读取 `/openapi.json`，关闭后需实测登录、Key、用户、团队、日志等核心页面。

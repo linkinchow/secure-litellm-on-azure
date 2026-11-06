@@ -42,6 +42,7 @@ API策略缺省关闭请求体检查（`requestBodyCheck=false`），托管规�
 
 ## 已知限制
 
+- Admin平面不承载模型调用：Admin私有入口的Traefik路由排除推理路径（`chat/completions`、`completions`、`responses`含WebSocket与子路径、`embeddings`、`messages`、`audio`、`images`、`moderations`、`rerank`、`realtime`及`engines`/`openai`/`azure`/`anthropic`透传前缀，有无`/v1`均同），返回404；推理只走API平面（L3审计代理与推理WAF策略只在该平面）。原生UI的Playground经Admin域名从浏览器调用模型，因此不可用。Stage4入口验证在绑定后对Admin的`POST /v1/responses`要求404。
 - Admin公网开放：用户需要自助登录管理界面而又给不出来源IP时，设`edge.adminPublicAccess=true`并把`adminAllowedCidrs`写成`["0.0.0.0/0"]`（只接受这一项，缺开关时仍按“公网、不宽于/24”校验）。Admin WAF的`RemoteAddr`规则、Prevention模式、TRACE/TRACK拦截和`adminRateLimitPerMinute`限速都保留，访问控制落在LiteLLM原生登录上；发布报告带`adminPublicAccess`，与配置不一致时release拒绝。仅Application Gateway入口支持。
 - 本期仅native认证、本地执行；Admin白名单增量工具、API WSS WAF更新工具、模型同步edge证据、WAF安全探针尚不支持本模式，调用时报错。
 - 子网大小创建后不可更改。

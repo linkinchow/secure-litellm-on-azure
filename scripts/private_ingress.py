@@ -20,6 +20,13 @@ NATIVE_MODEL_LIST_PATHS = MODEL_LIST_PATHS
 NATIVE_WSS_PATHS = ("/responses", "/v1/responses")
 # Every path a public edge routes to the API plane; methods are narrowed here and by the API WAF.
 NATIVE_API_PATHS = NATIVE_INFERENCE_PATHS + NATIVE_MODEL_LIST_PATHS
+# Model calls the Admin plane must refuse: inference belongs to the API plane, the only one behind the optional L3
+# audit proxy and the inference WAF policy. OpenAI-, Anthropic- and Azure-style paths plus LiteLLM's provider
+# pass-through prefixes; management routes such as /models, /v1/model/info, /key/* and /v1/mcp/* stay reachable.
+NATIVE_ADMIN_BLOCKED_PATHS = (
+    r"^/(v1/)?(chat/completions|completions|responses|embeddings|messages|audio|images|moderations|rerank|realtime"
+    r"|engines|openai|azure|anthropic)(/.*)?$"
+)
 FRONT_DOOR_HEADER = "X-Azure-FDID"
 APP_GATEWAY_HEADER = "X-LLMGW-Edge-Id"
 # Header the private ingress requires from its public edge, and the pod annotation recording it.
@@ -51,7 +58,7 @@ def native_api_rule(host, front_door_id=None, header=FRONT_DOOR_HEADER):
 
 
 def native_admin_rule(host, front_door_id=None, header=FRONT_DOOR_HEADER):
-    rule = f"Host(`{host}`)"
+    rule = f"Host(`{host}`) && !PathRegexp(`{NATIVE_ADMIN_BLOCKED_PATHS}`)"
     if front_door_id is not None:
         require(header in EDGE_HEADERS, "Unknown edge identity header")
         rule += f" && HeaderRegexp(`{header}`, `(?i)^{front_door_id}$`)"

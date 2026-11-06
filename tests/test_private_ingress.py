@@ -10,19 +10,20 @@ from cryptography.x509.oid import NameOID
 
 import yaml
 
-from scripts.private_ingress import NATIVE_API_PATHS, certificate_material, ingress_settings, native_api_rule, preserve_native_front_door_binding, render_ingress, source_ranges
+from scripts.private_ingress import NATIVE_API_PATHS, certificate_material, ingress_settings, native_admin_rule, native_api_rule, preserve_native_front_door_binding, render_ingress, source_ranges
 from tests.test_customer_migration import customer_config
 
 
 def traefik_matches(rule, method, path, host, headers=None):
-    """Evaluate the Host/Method/Path/HeaderRegexp subset of a Traefik v3 rule for one request."""
+    """Evaluate the Host/Method/Path/PathRegexp/HeaderRegexp/! subset of a Traefik v3 rule for one request."""
     headers = {key.lower(): value for key, value in (headers or {}).items()}
     expression = re.sub(r"Host\(`([^`]*)`\)", lambda item: repr(item[1] == host), rule)
     expression = re.sub(r"Method\(`([^`]*)`\)", lambda item: repr(item[1] == method), expression)
+    expression = re.sub(r"PathRegexp\(`([^`]*)`\)", lambda item: repr(re.search(item[1], path) is not None), expression)
     expression = re.sub(r"Path\(`([^`]*)`\)", lambda item: repr(item[1] == path), expression)
     expression = re.sub(r"HeaderRegexp\(`([^`]*)`,\s*`([^`]*)`\)", lambda item: repr(re.search(item[2], headers.get(item[1].lower(), "")) is not None), expression)
-    expression = expression.replace("&&", " and ").replace("||", " or ")
-    if re.fullmatch(r"[\sA-Za-z()]*", expression) is None or set(re.findall(r"[A-Za-z]+", expression)) - {"True", "False", "and", "or"}:
+    expression = expression.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+    if re.fullmatch(r"[\sA-Za-z()]*", expression) is None or set(re.findall(r"[A-Za-z]+", expression)) - {"True", "False", "and", "or", "not"}:
         raise AssertionError("Unsupported Traefik rule: " + rule)
     return eval(expression)
 
@@ -99,6 +100,33 @@ class PrivateIngressTests(unittest.TestCase):
         handshake = {**bound, "Upgrade": "websocket", "Connection": "Upgrade"}
         self.assertTrue(traefik_matches(rule, "GET", "/v1/responses", host, handshake))
         self.assertFalse(traefik_matches(rule, "GET", "/v1/chat/completions", host, handshake))
+
+    def test_native_admin_rule_refuses_inference_but_keeps_management(self):
+        host, edge = "llm-admin.customer.invalid", "11111111-1111-4111-8111-111111111111"
+        rule = native_admin_rule(host, edge, "X-LLMGW-Edge-Id")
+        bound = {"X-LLMGW-Edge-Id": edge}
+        refused = (
+            "/chat/completions", "/v1/chat/completions", "/responses", "/v1/responses", "/v1/responses/resp_123",
+            "/v1/responses/resp_123/input_items", "/embeddings", "/v1/embeddings", "/completions", "/v1/completions",
+            "/v1/messages", "/v1/audio/transcriptions", "/v1/images/generations", "/moderations", "/v1/rerank",
+            "/v1/realtime", "/engines/gpt-5.5/chat/completions", "/openai/deployments/gpt-5.5/chat/completions",
+            "/openai/v1/responses", "/azure/openai/deployments/x/chat/completions", "/anthropic/v1/messages",
+        )
+        for path in refused:
+            for method in ("POST", "GET"):
+                self.assertFalse(traefik_matches(rule, method, path, host, bound), (method, path))
+        self.assertFalse(traefik_matches(rule, "GET", "/v1/responses", host, {**bound, "Upgrade": "websocket", "Connection": "Upgrade"}))
+        kept = (
+            "/", "/ui/", "/ui/?login=success", "/fallback/login", "/v2/login", "/sso/get/ui_settings", "/models", "/v1/models",
+            "/model/info", "/v1/model/info", "/v2/model/info", "/model_group/info", "/key/generate", "/v2/key/info",
+            "/key/list", "/team/list", "/v2/team/list", "/user/info", "/spend/logs", "/v1/mcp/server", "/v1/agents",
+            "/v1/access_group", "/vector_store/list", "/get/ui_settings", "/responsesx", "/v1/chat/completionsx",
+        )
+        for path in kept:
+            self.assertTrue(traefik_matches(rule, "GET", path, host, bound), path)
+            self.assertFalse(traefik_matches(rule, "GET", path, host), path)
+            self.assertFalse(traefik_matches(rule, "GET", path, "llm-api.customer.invalid", bound), path)
+        self.assertTrue(traefik_matches(rule, "POST", "/key/generate", host, bound))
 
     def test_each_plane_allows_only_configured_sources_and_private_link_nat_subnet(self):
         configured = ["10.60.0.0/16"]

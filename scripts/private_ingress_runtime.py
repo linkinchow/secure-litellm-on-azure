@@ -189,8 +189,11 @@ def verify_endpoint(address, host, other_host, expected_sha256, *, native=False,
             probe(method, path, host, {404}, wrong_id, body, label=f"wrong-{short} rejection")
             probe(method, path, host, {401, 403} if plane == "api" else {200},
                   front_door_id, body, label="bound route")
+            if plane == "admin":
+                probe("POST", "/v1/responses", host, {404}, front_door_id, b"{}", label="admin inference rejection")
         elif plane == "admin":
             probe("GET", "/fallback/login", host, {200})
+            probe("POST", "/v1/responses", host, {404}, body=b"{}", label="admin inference rejection")
 
 
 def frontend_for(config, azure, node_group, address):

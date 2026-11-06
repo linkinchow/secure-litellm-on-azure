@@ -28,9 +28,10 @@ class PrivateIngressProbeTests(unittest.TestCase):
         return [call.args[0].decode("ascii") for call in secured.sendall.call_args_list]
 
     def test_unbound_admin_keeps_existing_login_check(self):
-        requests = self.probe("admin", [404, 200])
-        self.assertEqual(len(requests), 2)
+        requests = self.probe("admin", [404, 200, 404])
+        self.assertEqual(len(requests), 3)
         self.assertTrue(all("X-Azure-FDID" not in request for request in requests))
+        self.assertIn("POST /v1/responses", requests[2])
 
     def test_unbound_api_keeps_health_and_admin_isolation(self):
         requests = self.probe("api", [421, 200, 404])
@@ -38,13 +39,22 @@ class PrivateIngressProbeTests(unittest.TestCase):
         self.assertIn("GET /fallback/login", requests[2])
 
     def test_bound_admin_requires_rejections_and_correct_header_success(self):
-        requests = self.probe("admin", [404, 404, 404, 200], self.identifier)
+        requests = self.probe("admin", [404, 404, 404, 200, 404], self.identifier)
         self.assertIn(f"X-Azure-FDID: {self.identifier}", requests[0])
         self.assertIn("Host: llm-api.customer.invalid", requests[0])
         self.assertNotIn("X-Azure-FDID", requests[1])
         self.assertIn("X-Azure-FDID: 00000000-0000-0000-0000-000000000001", requests[2])
         self.assertIn(f"X-Azure-FDID: {self.identifier}", requests[3])
         self.assertIn("GET /fallback/login", requests[3])
+        # Inference on the Admin plane must be refused even with the correct edge identity.
+        self.assertIn("POST /v1/responses", requests[4])
+        self.assertIn(f"X-Azure-FDID: {self.identifier}", requests[4])
+
+    def test_admin_must_refuse_inference(self):
+        for statuses in ([404, 404, 404, 200, 200], [404, 404, 404, 200, 401], [404, 200, 200]):
+            identifier = self.identifier if len(statuses) == 5 else None
+            with self.subTest(statuses=statuses), self.assertRaisesRegex(MigrationError, "admin inference rejection"):
+                self.probe("admin", statuses, identifier)
 
     def test_bound_api_tests_header_gate_and_unauthenticated_backend(self):
         for status in (401, 403):
@@ -72,7 +82,7 @@ class PrivateIngressProbeTests(unittest.TestCase):
 
     def test_wrong_header_is_distinct_even_for_sentinel_id(self):
         identifier = "00000000-0000-0000-0000-000000000001"
-        requests = self.probe("admin", [404, 404, 404, 200], identifier)
+        requests = self.probe("admin", [404, 404, 404, 200, 404], identifier)
         self.assertIn("X-Azure-FDID: 00000000-0000-0000-0000-000000000002", requests[2])
 
     def test_rejects_invalid_identity_before_network_access(self):

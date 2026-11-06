@@ -237,6 +237,7 @@ token provider、credential、认证 header、TLS 绕过和内部 `model_info.id
 | `reasoning_effort` | `low`、`medium` 或 `high` |
 | `encoding_format` | `float` 或 `base64` |
 | `response_format` | 仅 `{"type":"text"}` 或 `{"type":"json_object"}` |
+| `additional_drop_params` | 去重的字段名数组，只能取已审查的请求字段（如 `reasoning`、`reasoning_effort`、`temperature`、`top_p`、`parallel_tool_calls`、`tool_choice`、`truncation`、`store`、`include`、`text`、`service_tier`、`prompt_cache_key`）；调用上游前从请求中删除。用于模型不接受某字段的情况，例如 Azure 上的 DeepSeek-V4-Flash 不接受 Codex 每次都带的 `reasoning`——全局或部署级 `drop_params` 不会删除它，因为 LiteLLM 认为 Azure Responses API 支持该字段 |
 
 `max_tokens` 与 `max_completion_tokens` 不能同时存在，合并后的现有配置也受
 此限制。工具不会为换用另一个字段自动清除旧字段；发生冲突应先解决配置，

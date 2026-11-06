@@ -29,8 +29,15 @@ POSITIVE_INTS = frozenset({"max_tokens", "max_completion_tokens", "n", "rpm", "t
 PARAM_FIELDS = POSITIVE_INTS | {
     "api_version", "seed", "top_logprobs", "num_retries", "temperature", "top_p",
     "presence_penalty", "frequency_penalty", "timeout", "stream", "logprobs", "stop",
-    "reasoning_effort", "encoding_format", "response_format",
+    "reasoning_effort", "encoding_format", "response_format", "additional_drop_params",
 }
+# Request fields a deployment may strip before the provider call, e.g. "reasoning" for models that reject it.
+# drop_params does not cover these: LiteLLM treats them as supported by the provider's API, not by the model.
+DROPPABLE_PARAMS = frozenset({
+    "reasoning", "reasoning_effort", "temperature", "top_p", "parallel_tool_calls", "tool_choice", "truncation",
+    "store", "include", "text", "service_tier", "prompt_cache_key", "presence_penalty", "frequency_penalty",
+    "logprobs", "top_logprobs", "seed", "stop", "response_format",
+})
 INFO_FIELDS = COST_FIELDS | {"base_model", "mode", "max_tokens", "max_input_tokens", "max_output_tokens"}
 IDENTIFIER = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
 
@@ -103,6 +110,11 @@ def validate_options(params, info, *, catalog=False):
                     "reasoning_effort must be low, medium or high")
         elif field == "encoding_format":
             require(isinstance(value, str) and value in {"float", "base64"}, "encoding_format must be float or base64")
+        elif field == "additional_drop_params":
+            require(isinstance(value, list) and 1 <= len(value) <= len(DROPPABLE_PARAMS)
+                    and all(isinstance(item, str) and item in DROPPABLE_PARAMS for item in value)
+                    and len(set(value)) == len(value),
+                    "additional_drop_params must list distinct reviewed request fields, e.g. [\"reasoning\"]")
         elif field == "response_format":
             require(isinstance(value, dict) and set(value) == {"type"}
                     and isinstance(value["type"], str) and value["type"] in {"text", "json_object"},

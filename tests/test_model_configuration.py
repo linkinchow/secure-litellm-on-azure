@@ -230,7 +230,8 @@ class ModelOptionsTests(unittest.TestCase):
                   "rpm": 120, "tpm": 120000, "dimensions": 1536, "top_logprobs": 20, "num_retries": 0,
                   "temperature": 0.7, "top_p": 0.95, "presence_penalty": -1, "frequency_penalty": 1.5,
                   "timeout": 60, "stream": True, "logprobs": False, "stop": ["<END>", "done"],
-                  "reasoning_effort": "high", "encoding_format": "float", "response_format": {"type": "json_object"}}
+                  "reasoning_effort": "high", "encoding_format": "float", "response_format": {"type": "json_object"},
+                  "additional_drop_params": ["reasoning"]}
         info = {field: 0.000001 for field in COST_FIELDS}
         info.update(base_model="gpt-4o-2024-08-06", mode="chat", max_tokens=128000,
                     max_input_tokens=126000, max_output_tokens=16384)
@@ -245,6 +246,8 @@ class ModelOptionsTests(unittest.TestCase):
         self.assertEqual(rendered["litellm_params"]["stop"], ["<END>", "done"])
         self.assertEqual(rendered["model_info"]["cache_creation_input_token_cost"], 0.000001)
         self.assertEqual(rendered["litellm_params"]["max_completion_tokens"], 2048)
+        # A deployment strips "reasoning" itself: global drop_params leaves it in Azure Responses API calls.
+        self.assertEqual(rendered["litellm_params"]["additional_drop_params"], ["reasoning"])
 
     def test_costs_are_finite_nonnegative_literal_numbers_not_zero_defaults(self):
         for value in (True, False, "0.1", "os.environ/COST", None, float("nan"), float("inf"), -float("inf"), -0.1, 10**1000):
@@ -266,7 +269,8 @@ class ModelOptionsTests(unittest.TestCase):
                    "timeout": [0, -1, float("inf"), "60"], "stream": [0, "true"],
                    "stop": ["", [], [""]], "reasoning_effort": ["arbitrary", None],
                    "response_format": [{"type": "json_schema"}, {"type": "text", "extra": True}, {"type": {}}],
-                   "encoding_format": ["json"], "api_version": ["", "os.environ/VERSION"]}
+                   "encoding_format": ["json"], "api_version": ["", "os.environ/VERSION"],
+                   "additional_drop_params": [[], "reasoning", ["api_key"], ["reasoning", "reasoning"], [None], ["model"]]}
         for field, values in invalid.items():
             for value in values:
                 with self.subTest(field=field, value=value), self.assertRaises(MigrationError):

@@ -32,6 +32,20 @@ class OptionalL3Tests(unittest.TestCase):
         self.assertNotIn("param alertActionGroupId", template)
         self.assertNotIn("wangpeter@", template)
 
+    def test_content_retention_and_public_allowlist_default_to_thirty_days_and_private(self):
+        template = (ROOT / "infra/optional-l3/main.bicep").read_text()
+        self.assertIn("param contentRetentionDays int = 30", template)
+        self.assertIn("param contentPublicIpAllowlist array = []", template)
+        # Blob lifecycle and index retention share one value, so a kept blob always has a findable index row.
+        self.assertIn("daysAfterModificationGreaterThan: contentRetentionDays", template)
+        self.assertIn("retentionInDays: contentRetentionDays", template)
+        self.assertIn("totalRetentionInDays: contentRetentionDays", template)
+        self.assertIn("publicNetworkAccess: empty(contentPublicIpAllowlist) ? 'Disabled' : 'Enabled'", template)
+        self.assertIn("defaultAction: 'Deny'", template)
+        self.assertIn("bypass: 'None'", template)
+        self.assertIn("allowSharedKeyAccess: false", template)
+        self.assertNotIn("daysAfterModificationGreaterThan: 30", template)
+
     def test_documented_email_resolution_uses_customer_config_and_user_mail_only(self):
         runbook = (ROOT / "docs/litellm-optional-l3-runbook-zh.md").read_text()
         source = next(snippet for snippet in re.findall(r"```bash\n(.*?)\n```", runbook, re.S)

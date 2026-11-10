@@ -22,6 +22,12 @@ param privateDnsZonesToLink array = []
 param workspaceAlreadyLinkedToMonitorScope bool = false
 @description('Zone-redundant content storage and spool disks; set true when the AKS node pools span availability zones. An existing LRS account needs a separate redundancy conversion.')
 param zoneRedundant bool = false
+@minValue(4)
+@maxValue(730)
+@description('Days kept for both the content blobs (lifecycle delete after last modification) and the L3Audit_CL index rows, so every kept blob stays findable.')
+param contentRetentionDays int = 30
+@description('Public IPv4 addresses or CIDRs allowed to reach the content storage account. Empty keeps public network access Disabled; access still needs Entra RBAC either way.')
+param contentPublicIpAllowlist array = []
 
 var prefix = 'l3-${storageAccountName}'
 resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = if (enableAlerts) {
@@ -79,11 +85,15 @@ resource account 'Microsoft.Storage/storageAccounts@2025-06-01' = {
     supportsHttpsTrafficOnly: true
     allowBlobPublicAccess: false
     allowSharedKeyAccess: false
-    publicNetworkAccess: 'Disabled'
+    publicNetworkAccess: empty(contentPublicIpAllowlist) ? 'Disabled' : 'Enabled'
     defaultToOAuthAuthentication: true
     allowCrossTenantReplication: false
     isHnsEnabled: false
-    networkAcls: { bypass: 'None', defaultAction: 'Deny' }
+    networkAcls: {
+      bypass: 'None'
+      defaultAction: 'Deny'
+      ipRules: [for address in contentPublicIpAllowlist: { value: address, action: 'Allow' }]
+    }
     encryption: {
       keySource: 'Microsoft.Storage'
       requireInfrastructureEncryption: true
@@ -121,12 +131,12 @@ resource lifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2025-06
   properties: {
     policy: {
       rules: [{
-        name: 'normal-content-30-days'
+        name: 'normal-content-${contentRetentionDays}-days'
         enabled: true
         type: 'Lifecycle'
         definition: {
           filters: { blobTypes: ['blockBlob'], prefixMatch: ['l3-content/content/'] }
-          actions: { baseBlob: { delete: { daysAfterModificationGreaterThan: 30 } } }
+          actions: { baseBlob: { delete: { daysAfterModificationGreaterThan: contentRetentionDays } } }
         }
       }]
     }
@@ -173,8 +183,8 @@ resource table 'Microsoft.OperationalInsights/workspaces/tables@2023-09-01' = {
   name: 'L3Audit_CL'
   properties: {
     plan: 'Analytics'
-    retentionInDays: 30
-    totalRetentionInDays: 30
+    retentionInDays: contentRetentionDays
+    totalRetentionInDays: contentRetentionDays
     schema: {
       name: 'L3Audit_CL'
       columns: [

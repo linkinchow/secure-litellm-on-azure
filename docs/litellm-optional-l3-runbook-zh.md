@@ -250,6 +250,13 @@ AKS没有内置ZRS磁盘StorageClass，沿用`managed-csi`的LRS盘会把副本�
 8. 30天为从Blob最后修改时间起算的普通生命周期删除阈值，不按模型调用时间精确计时；
    Azure执行有延迟，不是第30天精确擦除保证。
    LAW表保留30天；工作区计费/现有权限保持按实际配置审核。
+   客户要求更长保留时设`contentRetentionDays`（4–730，默认30），原文生命周期与`L3Audit_CL`
+   保留期同时改为该值，保证仍在的原文都能经索引找到；延长前核算存储与LAW保留费用。
+   已被删除的原文不会因调大而恢复。
+9. `contentPublicIpAllowlist`默认为空，Storage保持公网Disabled。客户书面批准后才可填写固定的
+   公网出口IPv4/CIDR：账户改为公网Enabled、默认拒绝、仅放行这些地址，私有终结点照常可用；
+   共享密钥仍禁用，读取仍须Entra账号及Blob数据角色，访问记入`l3-storage-access-audit`。
+   DCE不受影响，保持私网。不填全网段，不为排障临时放开。
 
 只读盘点示例，输出均为元数据：
 

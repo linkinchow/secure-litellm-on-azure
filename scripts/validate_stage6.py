@@ -58,6 +58,11 @@ def validate_component_sources() -> None:
     general = config["general_settings"]
     assert general["store_prompts_in_spend_logs"] is False
     assert general["maximum_spend_logs_retention_period"] == "7d"
+    coordination = general["coordination_redis"]
+    assert coordination["host"] == "os.environ/REDIS_HOST" and coordination["port"] == "os.environ/REDIS_PORT"
+    assert coordination["username"] == "os.environ/REDIS_USERNAME"
+    assert coordination["azure_redis_ad_token"] is True and coordination["ssl"] is True
+    assert coordination["ssl_cert_reqs"] == "required" and coordination["ssl_check_hostname"] is True
 
     hpa = one(load_documents(STAGE6 / "hpa.yaml"), "HorizontalPodAutoscaler")
     assert hpa["apiVersion"] == "autoscaling/v2"
@@ -65,7 +70,7 @@ def validate_component_sources() -> None:
     assert hpa["spec"]["maxReplicas"] >= 4
     assert hpa["spec"]["behavior"]["scaleDown"]["stabilizationWindowSeconds"] >= 300
     metrics = {item["resource"]["name"] for item in hpa["spec"]["metrics"]}
-    assert metrics == {"cpu", "memory"}
+    assert metrics == {"cpu"}
 
 
 def validate_rendered(path: Path) -> None:

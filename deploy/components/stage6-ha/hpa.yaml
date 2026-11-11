@@ -34,9 +34,5 @@ spec:
         target:
           type: Utilization
           averageUtilization: 65
-    - type: Resource
-      resource:
-        name: memory
-        target:
-          type: Utilization
-          averageUtilization: 75
+  # CPU only: an idle LiteLLM pod with a few hundred deployments already holds ~1.1-1.4 GiB, so a
+  # memory target pins the HPA at maxReplicas without any load. The memory limit still caps a pod.

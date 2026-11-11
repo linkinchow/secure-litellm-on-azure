@@ -963,6 +963,7 @@ class ModelSyncRuntimeTests(unittest.TestCase):
                                   and "config.yaml" in item.get("data", {}))
                 settings = yaml.safe_load(config_map["data"]["config.yaml"])
                 self.assertIs(settings["router_settings"]["cache_kwargs"]["azure_redis_ad_token"], True)
+                self.assertIs(settings["general_settings"]["coordination_redis"]["azure_redis_ad_token"], True)
                 runtime.safe_settings(settings)
 
     def test_identity_switches_require_true_booleans_at_exact_paths(self):

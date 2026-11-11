@@ -27,6 +27,7 @@ def command(kube, arguments, timeout=120):
 IDENTITY_SWITCH_PATHS = frozenset({
     ("litellm_settings", "enable_azure_ad_token_refresh"),
     ("router_settings", "cache_kwargs", "azure_redis_ad_token"),
+    ("general_settings", "coordination_redis", "azure_redis_ad_token"),
 })
 
 

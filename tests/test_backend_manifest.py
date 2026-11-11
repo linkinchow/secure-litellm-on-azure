@@ -344,6 +344,14 @@ class BackendManifestTests(unittest.TestCase):
         self.assertTrue(runtime["general_settings"]["disable_prisma_schema_update"])
         self.assertTrue(runtime["router_settings"]["cache_kwargs"]["azure_redis_ad_token"])
         self.assertTrue(runtime["router_settings"]["cache_kwargs"]["ssl_check_hostname"])
+        # Proxy-level coordination (spend counters, rate limits) must use the same Entra + TLS Redis;
+        # LiteLLM does not read router_settings for it.
+        self.assertEqual(runtime["general_settings"]["coordination_redis"], {
+            "host": "os.environ/REDIS_HOST", "port": "os.environ/REDIS_PORT", "username": "os.environ/REDIS_USERNAME",
+            "ssl": True, "ssl_cert_reqs": "required", "ssl_check_hostname": True, "azure_redis_ad_token": True})
+        self.assertEqual(container["resources"], {"requests": {"cpu": "250m", "memory": "1536Mi"}, "limits": {"cpu": "1", "memory": "3Gi"}})
+        autoscaler = next(item for item in documents if item["kind"] == "HorizontalPodAutoscaler")
+        self.assertEqual([item["resource"]["name"] for item in autoscaler["spec"]["metrics"]], ["cpu"])
         self.assertEqual(runtime["litellm_settings"], {"enable_azure_ad_token_refresh": True, "callbacks": ["LiteLLM.runtime.callbacks.codex_passthrough"]})
         self.assertEqual(runtime["model_list"][0]["litellm_params"]["api_base"], "https://synthetic-model.openai.azure.com")
         traffic = next(item for item in documents if item["kind"] == "NetworkPolicy" and item["metadata"]["name"] == "allow-litellm-required-traffic")

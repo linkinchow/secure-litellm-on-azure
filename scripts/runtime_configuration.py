@@ -21,7 +21,7 @@ ROUTING_STRATEGIES = frozenset({
     "usage-based-routing-v2", "latency-based-routing", "cost-based-routing",
 })
 SUPPORTED_FIELDS = {
-    "general_settings": frozenset({"disable_env_credential_login", "ui_access_mode"}),
+    "general_settings": frozenset({"disable_env_credential_login", "ui_access_mode", "apply_user_budget_to_team_keys"}),
     "litellm_settings": frozenset({
         "request_timeout", "drop_params", "modify_params", "force_ipv4", "set_verbose",
     }),
@@ -32,7 +32,7 @@ SUPPORTED_FIELDS = {
 }
 _BOOLEANS = frozenset({
     "disable_env_credential_login", "drop_params", "modify_params", "force_ipv4",
-    "enable_pre_call_checks",
+    "enable_pre_call_checks", "apply_user_budget_to_team_keys",
 })
 _INTEGERS = frozenset({"num_retries", "allowed_fails"})
 _POSITIVE_NUMBERS = frozenset({"request_timeout", "timeout", "stream_timeout"})

@@ -9,7 +9,8 @@ from scripts.runtime_configuration import (
 
 
 VALID_SETTINGS = {
-    "general_settings": {"disable_env_credential_login": True, "ui_access_mode": "admin_only"},
+    "general_settings": {"disable_env_credential_login": True, "ui_access_mode": "admin_only",
+                         "apply_user_budget_to_team_keys": True},
     "litellm_settings": {
         "request_timeout": 120.5, "drop_params": True, "modify_params": False,
         "force_ipv4": True, "set_verbose": False,
@@ -21,7 +22,7 @@ VALID_SETTINGS = {
     },
 }
 BOOLEAN_FIELDS = {
-    "general_settings": {"disable_env_credential_login"},
+    "general_settings": {"disable_env_credential_login", "apply_user_budget_to_team_keys"},
     "litellm_settings": {"drop_params", "modify_params", "force_ipv4"},
     "router_settings": {"enable_pre_call_checks"},
 }
@@ -45,7 +46,7 @@ class RuntimeConfigurationTests(unittest.TestCase):
 
     def test_supported_fields_are_exact_and_every_field_has_a_valid_example(self):
         expected = {
-            "general_settings": {"disable_env_credential_login", "ui_access_mode"},
+            "general_settings": {"disable_env_credential_login", "ui_access_mode", "apply_user_budget_to_team_keys"},
             "litellm_settings": {
                 "request_timeout", "drop_params", "modify_params", "force_ipv4", "set_verbose",
             },

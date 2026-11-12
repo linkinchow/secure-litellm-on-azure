@@ -31,6 +31,7 @@ patch 仅合并明确提供的叶子字段。省略表示保留，不支持 `nul
 | --- | --- | --- |
 | `general_settings` | `disable_env_credential_login` | 布尔；仅 native 模式 |
 | `general_settings` | `ui_access_mode` | `all` / `admin_only` |
+| `general_settings` | `apply_user_budget_to_team_keys` | 布尔；`true` 时团队 Key 也检查持有人的用户预算（LiteLLM 默认只检查 Key、团队和成员预算） |
 | `litellm_settings` | `drop_params`、`modify_params`、`force_ipv4` | 布尔 |
 | `litellm_settings` | `set_verbose` | 只允许 `false`，不能开启敏感调试日志 |
 | `litellm_settings` | `request_timeout` | 有限正数 |

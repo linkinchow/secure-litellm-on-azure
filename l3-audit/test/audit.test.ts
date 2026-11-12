@@ -430,6 +430,8 @@ test('PG activation changes only content flag and re-applies only the platform-o
   const callbacks = 'general_settings:\n  disable_spend_logs: false\n  store_prompts_in_spend_logs: true\nlitellm_settings:\n  callbacks:\n';
   assert.equal(yamlParse(pgConfiguration(callbacks + '  - LiteLLM.runtime.callbacks.codex_passthrough\n', true)).litellm_settings.callbacks[0],
     'LiteLLM.runtime.callbacks.codex_passthrough');
+  assert.deepEqual(yamlParse(pgConfiguration(callbacks + '  - LiteLLM.runtime.callbacks.codex_passthrough\n  - LiteLLM.runtime.callbacks.flagship_guard\n', true)).litellm_settings.callbacks,
+    ['LiteLLM.runtime.callbacks.codex_passthrough', 'LiteLLM.runtime.callbacks.flagship_guard']);
   assert.throws(() => pgConfiguration(callbacks + '  - custom_logger.handler\n', true), /unreviewed callbacks/);
   assert.throws(() => pgConfiguration(callbacks + '  - LiteLLM.runtime.callbacks.codex_passthrough\n  success_callback: [langfuse]\n', true));
 });

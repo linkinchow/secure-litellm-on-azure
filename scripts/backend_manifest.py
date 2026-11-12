@@ -21,9 +21,24 @@ from scripts.runtime_configuration import apply_runtime_settings, runtime_overri
 from scripts.runtime_revision import receipt_current, runtime_revision, signature_binding
 
 
-# Callbacks shipped in the reviewed runtime image (LiteLLM/runtime/callbacks.py). They only adjust
-# outgoing requests and never log, store or export content.
-BACKEND_CALLBACKS = ("LiteLLM.runtime.callbacks.codex_passthrough",)
+# Callbacks shipped in the reviewed runtime image (LiteLLM/runtime/callbacks.py). They never log, store or
+# export content: codex_passthrough adjusts outgoing requests, flagship_guard may reject a call with a 403.
+CODEX_CALLBACK = "LiteLLM.runtime.callbacks.codex_passthrough"
+FLAGSHIP_CALLBACK = "LiteLLM.runtime.callbacks.flagship_guard"
+BACKEND_CALLBACKS = (CODEX_CALLBACK, FLAGSHIP_CALLBACK)
+FLAGSHIP_TEAM_ENV = "LLMGW_FLAGSHIP_GLOBAL_TEAM_ID"
+
+
+def flagship_guard_team(config):
+    """The global-policy team ID when the flagship-model guard is enabled, else None (callback not registered)."""
+    value = config.get("application", {}).get("flagshipGuard")
+    if value is None:
+        return None
+    require(isinstance(value, dict) and set(value) == {"globalTeamId"}
+            and isinstance(value["globalTeamId"], str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value["globalTeamId"]) is not None,
+            "application.flagshipGuard must be {\"globalTeamId\": \"<LiteLLM team ID>\"}")
+    return value["globalTeamId"]
 
 
 def application_authentication(config):
@@ -49,8 +64,9 @@ def api_docs_enabled(config):
 
 def application_settings(config):
     settings = config.get("application", {})
-    require(isinstance(settings, dict) and {"backendImage", "models"}.issubset(settings) and not set(settings) - {"backendImage", "models", "authentication", "runtimeSettings", "apiDocs"}, "application requires backendImage and models")
+    require(isinstance(settings, dict) and {"backendImage", "models"}.issubset(settings) and not set(settings) - {"backendImage", "models", "authentication", "runtimeSettings", "apiDocs", "flagshipGuard"}, "application requires backendImage and models")
     api_docs_enabled(config)
+    flagship_guard_team(config)
     overrides = runtime_overrides(config)
     require("disable_env_credential_login" not in overrides.get("general_settings", {})
             or application_authentication(config)["mode"] == "native",
@@ -97,7 +113,7 @@ def render_backend_manifest(config, platform, versions, host, endpoint_subnet):
     affinities = next(iter(runtime["router_settings"]["model_group_affinity_config"].values()))
     runtime["router_settings"]["model_group_affinity_config"] = {name: list(affinities) for name in sorted({model["modelGroup"] for model in settings["models"]})}
     runtime["general_settings"].update(disable_prisma_schema_update=True, store_model_in_db=False)
-    runtime["litellm_settings"]["callbacks"] = list(BACKEND_CALLBACKS)
+    runtime["litellm_settings"]["callbacks"] = [CODEX_CALLBACK] + ([FLAGSHIP_CALLBACK] if flagship_guard_team(config) else [])
     runtime = apply_runtime_settings(runtime, runtime_overrides(config))
     config_text = yaml.safe_dump(runtime, sort_keys=False)
     config_name = "litellm-config-" + hashlib.sha256(config_text.encode()).hexdigest()[:12]
@@ -120,6 +136,8 @@ def render_backend_manifest(config, platform, versions, host, endpoint_subnet):
         environment["LLMGW_NATIVE_ADMIN_USERNAME"] = authentication["adminUsername"]
     if not api_docs_enabled(config):
         environment.update({name: "True" for name in API_DOC_SWITCHES})
+    if flagship_guard_team(config):
+        environment[FLAGSHIP_TEAM_ENV] = flagship_guard_team(config)
     container["env"] = [{"name": name, "value": value} for name, value in environment.items()]
     container["lifecycle"]["preStop"]["exec"]["command"] = ["/bin/sh", "-c", "sleep 30"]
     container["volumeMounts"].extend(copy.deepcopy(access["deploymentPatch"]["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]))

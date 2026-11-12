@@ -181,7 +181,7 @@ class BackendManifestTests(unittest.TestCase):
                 render_native_audit(config, source(settings))
 
     def test_backend_callbacks_are_shipped_in_the_runtime_image(self):
-        self.assertEqual(BACKEND_CALLBACKS, ("LiteLLM.runtime.callbacks.codex_passthrough",))
+        self.assertEqual(BACKEND_CALLBACKS, ("LiteLLM.runtime.callbacks.codex_passthrough", "LiteLLM.runtime.callbacks.flagship_guard"))
         dockerfile = (ROOT / "LiteLLM/runtime/Dockerfile").read_text()
         self.assertIn("COPY --chown=10001:10001 LiteLLM/runtime /opt/llmgw/LiteLLM/runtime", dockerfile)
         self.assertIn("ENV PYTHONPATH=/opt/llmgw", dockerfile)
@@ -426,6 +426,31 @@ class BackendManifestTests(unittest.TestCase):
         traffic = next(item for item in documents if item["kind"] == "NetworkPolicy" and item["metadata"]["name"] == "allow-litellm-required-traffic")
         self.assertNotIn("namespaceSelector", json.dumps(traffic["spec"]["ingress"]))
         self.assertEqual(traffic["spec"]["egress"][1]["to"][0]["ipBlock"]["cidr"], "10.30.8.0/24")
+
+    def test_flagship_guard_is_registered_only_when_configured(self):
+        platform = {"keyVaultName": "synthetic-backend", "workloadIdentityClientId": "33333333-3333-4333-8333-333333333333", "workloadIdentityPrincipalId": "44444444-4444-4444-8444-444444444444", "managedRedisHostName": "synthetic.westus.redis.azure.net"}
+        versions = {name: {"id": f"https://synthetic-backend.vault.azure.net/secrets/{name}/" + "a" * 32, "version": "a" * 32} for name in BACKEND_SECRETS}
+
+        def rendered(config):
+            documents = render_backend_manifest(config, platform, versions, "synthetic.postgres.database.azure.com", "10.30.8.0/24")
+            runtime = yaml.safe_load(next(item for item in documents if item["kind"] == "ConfigMap")["data"]["config.yaml"])
+            container = next(item for item in documents if item["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]
+            return runtime["litellm_settings"]["callbacks"], {item["name"]: item["value"] for item in container["env"]}
+
+        callbacks, environment = rendered(backend_customer())
+        self.assertEqual(callbacks, ["LiteLLM.runtime.callbacks.codex_passthrough"])
+        self.assertNotIn("LLMGW_FLAGSHIP_GLOBAL_TEAM_ID", environment)
+        config = backend_customer()
+        config["application"]["flagshipGuard"] = {"globalTeamId": "flagship-guard-defaults"}
+        application_settings(config)
+        callbacks, environment = rendered(config)
+        self.assertEqual(callbacks, ["LiteLLM.runtime.callbacks.codex_passthrough", "LiteLLM.runtime.callbacks.flagship_guard"])
+        self.assertEqual(environment["LLMGW_FLAGSHIP_GLOBAL_TEAM_ID"], "flagship-guard-defaults")
+        for bad in ({}, {"globalTeamId": ""}, {"globalTeamId": "a b"}, {"globalTeamId": 5}, {"globalTeamId": "x", "extra": 1}, "flagship-guard-defaults"):
+            broken = backend_customer()
+            broken["application"]["flagshipGuard"] = bad
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "flagshipGuard"):
+                application_settings(broken)
 
     def test_unapproved_images_accounts_and_duplicate_ids_are_rejected(self):
         config = backend_customer()

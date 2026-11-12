@@ -6,9 +6,10 @@ import { object, sha } from './record.js';
 
 const execute = promisify(execFile);
 type Document = Record<string, unknown>;
-// Request-compatibility callbacks reviewed for the backend image; mirrors BACKEND_CALLBACKS in scripts/backend_manifest.py.
-// They rewrite requests and record no content, so they do not change what the PG flag controls.
-export const REVIEWED_CALLBACKS: readonly string[] = ['LiteLLM.runtime.callbacks.codex_passthrough'];
+// Callbacks reviewed for the backend image; mirrors BACKEND_CALLBACKS in scripts/backend_manifest.py.
+// codex_passthrough rewrites requests and flagship_guard may reject one; neither records content, so they do
+// not change what the PG flag controls.
+export const REVIEWED_CALLBACKS: readonly string[] = ['LiteLLM.runtime.callbacks.codex_passthrough', 'LiteLLM.runtime.callbacks.flagship_guard'];
 function reviewedCallbacks(value: unknown): boolean {
   return value === undefined || value === null
     || (Array.isArray(value) && value.every(item => typeof item === 'string' && REVIEWED_CALLBACKS.includes(item)));

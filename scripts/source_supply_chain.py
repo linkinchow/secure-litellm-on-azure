@@ -22,6 +22,7 @@ RUNTIME_CONTRACT = {
     "catalog": {"azure/gpt-6-astra": True, "azure/gpt-6-sol": True, "azure/gpt-6-luna": True},
     "customDeploymentConfig": "AzureOpenAIGPT5Config",
     "callbacks": {"LiteLLM.runtime.callbacks.codex_passthrough": True},
+    "flagshipGuard": True,
 }
 RUNTIME_CONTRACT_SCRIPT = """import asyncio
 import importlib.metadata as metadata
@@ -42,6 +43,12 @@ def callback(name):
     stripped = asyncio.run(hook.async_pre_call_deployment_hook({"input": [item]}, CallTypes.aresponses))
     other = asyncio.run(hook.async_pre_call_deployment_hook({"input": [item]}, CallTypes.acompletion))
     return isinstance(hook, CustomLogger) and stripped == {"input": [{"type": "message"}]} and other is None and len(item) == 2
+def flagship():
+    # Unconfigured (no global-policy team ID) it must pass every request through unchanged.
+    os.environ.pop("LLMGW_FLAGSHIP_GLOBAL_TEAM_ID", None)
+    hook = get_instance_fn(value="LiteLLM.runtime.callbacks.flagship_guard", config_file_path="/app/config/config.yaml")
+    data = {"model": "gpt-6-astra", "messages": []}
+    return isinstance(hook, CustomLogger) and asyncio.run(hook.async_pre_call_hook(None, None, data, "acompletion")) is data
 print(json.dumps({
     "uid": os.getuid(),
     "versions": {name: metadata.version(name) for name in ("litellm", "anyio", "PyJWT")},
@@ -49,6 +56,7 @@ print(json.dumps({
     "catalog": {name: name in litellm.model_cost for name in catalog},
     "customDeploymentConfig": type(custom).__name__,
     "callbacks": {name: callback(name) for name in ("LiteLLM.runtime.callbacks.codex_passthrough",)},
+    "flagshipGuard": flagship(),
 }))
 """
 

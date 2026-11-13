@@ -13,7 +13,7 @@ VALID_SETTINGS = {
                          "apply_user_budget_to_team_keys": True},
     "litellm_settings": {
         "request_timeout": 120.5, "drop_params": True, "modify_params": False,
-        "force_ipv4": True, "set_verbose": False,
+        "force_ipv4": True, "set_verbose": False, "timezone": "Asia/Shanghai", "budget_reset_time": "00:00",
     },
     "router_settings": {
         "routing_strategy": "simple-shuffle", "num_retries": 0, "allowed_fails": 3,
@@ -49,6 +49,7 @@ class RuntimeConfigurationTests(unittest.TestCase):
             "general_settings": {"disable_env_credential_login", "ui_access_mode", "apply_user_budget_to_team_keys"},
             "litellm_settings": {
                 "request_timeout", "drop_params", "modify_params", "force_ipv4", "set_verbose",
+                "timezone", "budget_reset_time",
             },
             "router_settings": {
                 "routing_strategy", "num_retries", "allowed_fails", "cooldown_time", "timeout",
@@ -103,6 +104,26 @@ class RuntimeConfigurationTests(unittest.TestCase):
         for value in ("admin", "ALL", "", SECRET, True, 1, [], {}, ["all"]):
             with self.subTest(value_type=type(value)):
                 self.assert_invalid({"general_settings": {"ui_access_mode": value}})
+
+    def test_budget_reset_timezone_names_are_checked(self):
+        for value in ("Asia/Shanghai", "UTC", "America/Argentina/Buenos_Aires", "Etc/GMT-8"):
+            with self.subTest(valid=value):
+                self.assertEqual(validate_runtime_settings({"litellm_settings": {"timezone": value}}),
+                                 {"litellm_settings": {"timezone": value}})
+        # LiteLLM silently falls back to UTC on an unknown name, so every one of these must be refused.
+        for value in ("Asia/Shangai", "Beijing", "CST+8", "UTC+8", "+08:00", "", " Asia/Shanghai", "asia/shanghai/x/y",
+                      "../etc/passwd", "/usr/share/zoneinfo/UTC", SECRET, True, 8, 8.0, [], {}, ["UTC"]):
+            with self.subTest(invalid=repr(value)):
+                self.assert_invalid({"litellm_settings": {"timezone": value}})
+
+    def test_budget_reset_time_of_day_formats(self):
+        for value in ("00:00", "08:30", "23:59", "12:00:30"):
+            with self.subTest(valid=value):
+                self.assertEqual(validate_runtime_settings({"litellm_settings": {"budget_reset_time": value}}),
+                                 {"litellm_settings": {"budget_reset_time": value}})
+        for value in ("24:00", "0:00", "00:60", "8", "08:00 ", "08:00:60", "noon", "", SECRET, True, 0, 0.0, [], {}):
+            with self.subTest(invalid=repr(value)):
+                self.assert_invalid({"litellm_settings": {"budget_reset_time": value}})
 
     def test_routing_strategy_enum_and_types(self):
         expected = {

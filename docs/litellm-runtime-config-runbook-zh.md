@@ -35,6 +35,8 @@ patch 仅合并明确提供的叶子字段。省略表示保留，不支持 `nul
 | `litellm_settings` | `drop_params`、`modify_params`、`force_ipv4` | 布尔 |
 | `litellm_settings` | `set_verbose` | 只允许 `false`，不能开启敏感调试日志 |
 | `litellm_settings` | `request_timeout` | 有限正数 |
+| `litellm_settings` | `timezone` | IANA 时区名，如 `Asia/Shanghai`；用户、团队、Key 预算按该时区重置（LiteLLM 默认 UTC）。LiteLLM 遇到无效名称会静默退回 UTC，所以这里严格校验。只影响之后计算的重置时间，已有的重置时间要通过重新保存预算周期来重算 |
+| `litellm_settings` | `budget_reset_time` | 24 小时制 `HH:MM` 或 `HH:MM:SS` 字符串，按天、周、月的预算在该时刻重置，默认 `00:00` |
 | `router_settings` | `enable_pre_call_checks` | 布尔 |
 | `router_settings` | `num_retries`、`allowed_fails` | 非负整数 |
 | `router_settings` | `cooldown_time`、`retry_after` | 有限非负数 |

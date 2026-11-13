@@ -5,6 +5,8 @@ Pinned source: https://github.com/BerriAI/litellm/blob/v1.104.8/
   litellm/proxy/proxy_server.py (ProxyConfig.load_config)
   litellm/__init__.py, litellm/constants.py, litellm/_logging.py (globals)
   litellm/router.py (Router.__init__), litellm/types/litellm_params.py (strategies)
+  litellm/proxy/common_utils/timezone_utils.py, litellm/litellm_core_utils/duration_parser.py
+    (budget reset timezone and time of day)
 
 This is deliberately narrower than LiteLLM's configuration API. No defaults,
 merging, deletion, credential handling, rendering or persistence happen here.
@@ -12,6 +14,9 @@ merging, deletion, credential handling, rendering or persistence happen here.
 
 import copy
 import math
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from scripts.customer_migration import require
 
@@ -24,6 +29,7 @@ SUPPORTED_FIELDS = {
     "general_settings": frozenset({"disable_env_credential_login", "ui_access_mode", "apply_user_budget_to_team_keys"}),
     "litellm_settings": frozenset({
         "request_timeout", "drop_params", "modify_params", "force_ipv4", "set_verbose",
+        "timezone", "budget_reset_time",
     }),
     "router_settings": frozenset({
         "routing_strategy", "num_retries", "allowed_fails", "cooldown_time",
@@ -36,10 +42,39 @@ _BOOLEANS = frozenset({
 })
 _INTEGERS = frozenset({"num_retries", "allowed_fails"})
 _POSITIVE_NUMBERS = frozenset({"request_timeout", "timeout", "stream_timeout"})
+_TIMEZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}")
+
+
+def _valid_timezone(value):
+    # LiteLLM falls back to UTC on an unknown name without any error, so a typo must be refused here.
+    if type(value) is not str or not _TIMEZONE_NAME.fullmatch(value):
+        return False
+    try:
+        ZoneInfo(value)
+    except Exception:  # noqa: BLE001  # ZoneInfoNotFoundError, ValueError, OSError all mean "not usable"
+        return False
+    return True
+
+
+def _valid_time_of_day(value):
+    # Same formats LiteLLM's parse_budget_reset_time accepts; a malformed value stops the proxy at startup.
+    if type(value) is not str or not re.fullmatch(r"\d{2}:\d{2}(:\d{2})?", value):
+        return False
+    for fmt in ("%H:%M", "%H:%M:%S"):
+        try:
+            datetime.strptime(value, fmt)
+            return True
+        except ValueError:
+            continue
+    return False
 
 
 def _validate_field(field, value):
-    if field in _BOOLEANS:
+    if field == "timezone":
+        require(_valid_timezone(value), "Runtime timezone must be an IANA time zone name such as Asia/Shanghai")
+    elif field == "budget_reset_time":
+        require(_valid_time_of_day(value), "Runtime budget reset time must be a 24-hour HH:MM or HH:MM:SS string")
+    elif field in _BOOLEANS:
         require(type(value) is bool, "Runtime setting must be a boolean literal")
     elif field == "set_verbose":
         require(value is False, "Runtime verbose logging may only be explicitly disabled")

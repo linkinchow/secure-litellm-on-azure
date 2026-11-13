@@ -54,6 +54,7 @@ class FlagshipGuard(CustomLogger):
         if not global_team_id or not isinstance(model, str) or not user_id:
             return ""  # guard not configured, no model name, or a service-account key (no holder)
 
+        import litellm
         from litellm.proxy.auth.auth_checks import get_team_object, get_user_object
         from litellm.proxy.proxy_server import get_current_spend, llm_router, prisma_client, user_api_key_cache
 
@@ -89,8 +90,7 @@ class FlagshipGuard(CustomLogger):
         # LiteLLM 1.104 reserves this request's estimated maximum cost on the counter during auth; the threshold
         # is about money already spent, so take this request's own reservation back out.
         spend = max(0.0, float(spend or 0) - guard.own_reservation(getattr(auth, "budget_reservation", None), counter_key))
-        resets = getattr(user, "budget_reset_at", None)
-        resets_at = resets.strftime("%Y-%m-%d") if hasattr(resets, "strftime") else ""
+        resets_at = guard.reset_date(getattr(user, "budget_reset_at", None), getattr(litellm, "timezone", None))
         return guard.decide(policy, model, spend, user.max_budget, resets_at).message
 
 

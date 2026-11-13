@@ -18,7 +18,9 @@ This module has no LiteLLM dependency; ``LiteLLM.runtime.callbacks.flagship_guar
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from math import isfinite
+from zoneinfo import ZoneInfo
 
 FIELD = "flagship_guard"
 PREFIX = "[Flagship limit]"
@@ -143,6 +145,23 @@ def own_reservation(reservation, counter_key):
             except (TypeError, ValueError):
                 pass
     return total
+
+
+def reset_date(resets_at, timezone_name):
+    """The calendar date a budget restarts, in the budget-reset timezone (``litellm_settings.timezone``).
+
+    LiteLLM stores ``budget_reset_at`` in UTC; with ``Asia/Shanghai`` a monthly budget restarts at 2026-12-01 00:00
+    local, stored as 2026-11-30 16:00 UTC, so formatting the UTC value would name the day before. An unknown or
+    empty name means UTC, as in LiteLLM. Returns "" when the reset time is unknown.
+    """
+    if not isinstance(resets_at, datetime):
+        return ""
+    try:
+        zone = ZoneInfo(timezone_name) if timezone_name else timezone.utc
+    except Exception:  # noqa: BLE001  # LiteLLM falls back to UTC on any bad name
+        zone = timezone.utc
+    moment = resets_at if resets_at.tzinfo else resets_at.replace(tzinfo=timezone.utc)
+    return moment.astimezone(zone).strftime("%Y-%m-%d")
 
 
 @dataclass(frozen=True)

@@ -135,5 +135,19 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(g.own_reservation({"entries": "x"}, "spend:user:u1"), 0.0)
 
 
+class ResetDateTests(unittest.TestCase):
+    def test_reset_date_follows_the_budget_reset_timezone(self):
+        from datetime import datetime, timezone
+        beijing_midnight = datetime(2026, 11, 30, 16, 0, tzinfo=timezone.utc)
+        self.assertEqual(g.reset_date(beijing_midnight, "Asia/Shanghai"), "2026-12-01")
+        self.assertEqual(g.reset_date(beijing_midnight, None), "2026-11-30")
+        self.assertEqual(g.reset_date(beijing_midnight.replace(tzinfo=None), "Asia/Shanghai"), "2026-12-01")
+        utc_midnight = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        self.assertEqual(g.reset_date(utc_midnight, "UTC"), "2026-12-01")
+        self.assertEqual(g.reset_date(utc_midnight, "Not/AZone"), "2026-12-01")
+        self.assertEqual(g.reset_date(None, "Asia/Shanghai"), "")
+        self.assertEqual(g.reset_date("2026-12-01", "Asia/Shanghai"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -126,6 +126,65 @@ class RuntimeSecretTests(unittest.TestCase):
                 self.assertEqual(read.call_args.args[2], source)
         self.assertNotEqual(hashes["secret"], hashes["master-key"])
 
+    def test_decommissioned_legacy_verifies_key_vault_and_never_reads_or_generates(self):
+        complete = {name: "kept-" + name for name in BACKEND_SECRETS}
+        self.assertEqual(backend_secret_values("migration", complete, None, BACKEND_SECRETS, decommissioned=True), {})
+        partial = dict(complete)
+        partial.pop("litellm-salt-key")
+        with self.assertRaisesRegex(ValueError, "missing from Key Vault: litellm-salt-key"):
+            backend_secret_values("migration", partial, None, BACKEND_SECRETS, decommissioned=True)
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            backend_secret_values("migration", complete, {"LITELLM_MASTER_KEY": "x", "LITELLM_SALT_KEY": "x"}, BACKEND_SECRETS, decommissioned=True)
+        config = customer_config()
+        config["legacyDecommissioned"] = True
+        with tempfile.TemporaryDirectory(dir=ROOT / "temp") as directory, patch("scripts.migration_runtime.connect_cluster") as connect:
+            with self.assertRaisesRegex(ValueError, "decommissioned"):
+                read_legacy_keys(config, Path(directory))
+            connect.assert_not_called()
+
+    def test_decommissioned_stage5_plan_and_execute_keep_every_secret(self):
+        config = customer_config()
+        config["legacyDecommissioned"] = True
+        config["databaseAccess"] = {"migrationPrincipalId": "33333333-3333-4333-8333-333333333333"}
+        config["parameters"]["platform"]["stage5Data"] = {"postgresqlDatabaseName": "litellm"}
+        azure = Mock()
+        azure.run.return_value = {"tenantId": config["azure"]["tenantId"], "id": config["azure"]["subscriptionId"]}
+
+        def cloud(arguments):
+            if arguments[:3] == ["deployment", "group", "show"]:
+                return {"state": "Succeeded", "platform": {"stage5Deployed": True, "keyVaultName": "synthetic-backend", "postgresqlServerName": "target", "workloadIdentityClientId": "44444444-4444-4444-8444-444444444444", "workloadIdentityPrincipalId": "55555555-5555-4555-8555-555555555555"}}
+            if arguments[0] == "keyvault":
+                return {"id": group_id(config) + "/providers/Microsoft.KeyVault/vaults/synthetic-backend", "uri": "https://synthetic-backend.vault.azure.net/", "rbac": True, "public": "Disabled", "purge": True}
+            if arguments[0] == "postgres":
+                return {"host": "synthetic.postgres.database.azure.com", "auth": {"activeDirectoryAuth": "Enabled", "passwordAuth": "Disabled"}, "network": {"publicNetworkAccess": "Disabled"}}
+            return {"properties": {"provisioningState": "Succeeded"}}
+
+        azure.scoped.side_effect = cloud
+        required = backend_secrets(config)
+        existing = {name: "kept-" + name for name in required}
+        versions = {name: {"id": "https://synthetic-backend.vault.azure.net/secrets/" + name + "/" + "a" * 32, "version": "a" * 32} for name in required}
+        with tempfile.TemporaryDirectory(dir=ROOT / "temp") as directory, ExitStack() as stack:
+            stack.enter_context(patch("scripts.runtime_secrets.AzureCommands", return_value=azure))
+            stack.enter_context(patch("azure.identity.AzureCliCredential"))
+            stack.enter_context(patch("azure.keyvault.secrets.SecretClient"))
+            connection = stack.enter_context(patch("psycopg.connect"))
+            connection.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value.fetchone.return_value = (True,)
+            stack.enter_context(patch("scripts.runtime_secrets.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="synthetic-db-token")))
+            stack.enter_context(patch("scripts.runtime_secrets.runtime_revision", return_value="9" * 64))
+            stack.enter_context(patch("scripts.runtime_secrets.inspect_backend_secrets", return_value=(existing, versions)))
+            apply = stack.enter_context(patch("scripts.runtime_secrets.apply_backend_secrets", return_value=versions))
+            legacy = stack.enter_context(patch("scripts.runtime_secrets.read_legacy_keys"))
+            path = Path(directory)
+            plan = initialize_backend_secrets(config, "plan", "a" * 40, path, "")
+            legacy.assert_not_called()
+            review = json.loads((path / "runtime-review.json").read_text())
+            self.assertEqual(set(review["actions"].values()), {"keep"})
+            self.assertEqual(review["source"], {"legacy": "decommissioned", "authority": "key-vault"})
+            self.assertTrue(review["legacyDecommissioned"])
+            initialize_backend_secrets(config, "execute", "a" * 40, path, plan["planSha256"])
+            legacy.assert_not_called()
+            self.assertIs(apply.call_args.args[-1], True, "execute passes the decommissioned flag through")
+
     def test_sdk_initialization_reuses_existing_values_after_partial_failure(self):
         from azure.core.exceptions import ResourceNotFoundError
 

@@ -9,7 +9,7 @@ import subprocess
 from datetime import datetime, timezone
 from uuid import UUID
 
-from scripts.customer_migration import deployment_mode, fingerprint, private_write, require, stage_fingerprint
+from scripts.customer_migration import deployment_mode, fingerprint, legacy_decommissioned, private_write, require, stage_fingerprint
 from scripts.migration_deploy import AzureCommands, deployment_name, group_id
 from scripts.runtime_revision import runtime_revision
 
@@ -35,12 +35,18 @@ def secret_value(value):
     return value
 
 
-def backend_secret_values(mode, existing, legacy=None, required=BACKEND_SECRETS):
+def backend_secret_values(mode, existing, legacy=None, required=BACKEND_SECRETS, decommissioned=False):
     require(mode in {"migration", "greenfield"}, "Unknown secret initialization mode")
     require(isinstance(required, dict) and set(BACKEND_SECRETS).issubset(required) and not set(required) - (set(BACKEND_SECRETS) | set(NATIVE_UI_SECRET)), "Unknown required backend secret")
     require(isinstance(existing, dict) and not set(existing) - required.keys(), "Unknown backend secret")
     for value in existing.values():
         secret_value(value)
+    if mode == "migration" and decommissioned:
+        # After the legacy environment is removed Key Vault is the only source: verify, never import or generate.
+        require(legacy is None, "A decommissioned legacy environment cannot be read")
+        missing = sorted(set(required) - set(existing))
+        require(not missing, "The legacy environment is decommissioned and these backend secrets are missing from Key Vault: " + ", ".join(missing))
+        return {}
     if mode == "migration":
         require(isinstance(legacy, dict) and set(legacy) == set(BACKEND_SECRETS.values()), "Read both existing Master Key and Salt before migrating; absent Salt requires an explicitly validated compatibility strategy")
         desired = {name: secret_value(legacy[environment]) for name, environment in BACKEND_SECRETS.items()}
@@ -66,6 +72,7 @@ def read_legacy_keys(config, directory, salt_source="secret"):
     from scripts.migration_runtime import connect_cluster
 
     require(deployment_mode(config) == "migration", "Greenfield cannot read legacy keys")
+    require(not legacy_decommissioned(config), "The legacy environment is decommissioned; backend secrets are verified in Key Vault only")
     require(salt_source in {"secret", "master-key"}, "Legacy Salt source must be secret or master-key")
     kube = connect_cluster(config, directory, legacy=True)
     response = subprocess.run([*kube, "get", "secret", "litellm-env", "-o", "json"], capture_output=True, text=True, check=False, timeout=60)
@@ -107,8 +114,8 @@ def inspect_backend_secrets(client, mode, required=BACKEND_SECRETS):
     return existing, metadata
 
 
-def apply_backend_secrets(client, mode, existing, metadata, legacy, required=BACKEND_SECRETS):
-    values = backend_secret_values(mode, existing, legacy, required)
+def apply_backend_secrets(client, mode, existing, metadata, legacy, required=BACKEND_SECRETS, decommissioned=False):
+    values = backend_secret_values(mode, existing, legacy, required, decommissioned)
     for name, value in values.items():
         _current, refreshed = inspect_backend_secrets(client, mode, required)
         require(refreshed == metadata, "Vault secret versions changed during initialization; no overwrite allowed")
@@ -119,7 +126,7 @@ def apply_backend_secrets(client, mode, existing, metadata, legacy, required=BAC
     require(verified == metadata, "Backend secret versions changed during final verification")
     for name, value in {**existing, **values}.items():
         require(hmac.compare_digest(complete[name].encode(), value.encode()), "Backend secret values did not match initialization results")
-    require(not backend_secret_values(mode, complete, legacy, required), "Backend secret verification failed")
+    require(not backend_secret_values(mode, complete, legacy, required, decommissioned), "Backend secret verification failed")
     return verified
 
 
@@ -160,22 +167,28 @@ def initialize_backend_secrets(config, operation, revision, directory, approved)
         with isolated_postgres_environment(), psycopg.connect(host=server["host"], port=5432, dbname=database, user="llmgw_migrator", password=token.stdout.strip(), sslmode="verify-full", sslrootcert=postgres_ca_bundle(), connect_timeout=15, options="-c statement_timeout=30000") as lock, SecretClient(vault_url=vault["uri"], credential=credential) as client:
             with lock.cursor() as cursor:
                 cursor.execute("SELECT pg_advisory_lock(hashtext(%s), 7)", (vault["id"].lower(),))
-            legacy, source = read_legacy_keys(config, directory, legacy_salt_source) if mode == "migration" else (None, None)
+            decommissioned = legacy_decommissioned(config)
+            if mode == "migration" and not decommissioned:
+                legacy, source = read_legacy_keys(config, directory, legacy_salt_source)
+            else:
+                legacy, source = None, ({"legacy": "decommissioned", "authority": "key-vault"} if decommissioned else None)
             existing, metadata = inspect_backend_secrets(client, mode, required_secrets)
             with lock.cursor() as cursor:
                 cursor.execute("SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND table_type = 'BASE TABLE')")
                 has_tables = cursor.fetchone()[0]
             ensure_key_creation_is_safe(mode, existing, has_tables, required_secrets)
             if mode == "migration":
-                backend_secret_values(mode, existing, legacy, required_secrets)
+                backend_secret_values(mode, existing, legacy, required_secrets, decommissioned)
             plan = {"stage": 5, "action": "backend-secrets", "revision": revision, "runtimeRevision": runtime_revision("azure", revision), "configSha256": stage_fingerprint(config, 5), "vaultId": vault["id"], "source": source, "before": metadata, "databaseHasTables": has_tables, "actions": {name: "keep" if name in existing else ("import" if mode == "migration" and name in BACKEND_SECRETS else "generate") for name in required_secrets}}
+            if decommissioned:
+                plan["legacyDecommissioned"] = True
             digest = fingerprint(plan)
             summary = {"stage": 5, "action": "backend-secrets", "planSha256": digest, "stageAccepted": False}
             private_write(directory / "runtime-review.json", json.dumps(plan, indent=2) + "\n")
             private_write(directory / "runtime-summary.json", json.dumps(summary, indent=2) + "\n")
             if operation == "execute":
                 require(approved == digest, "Backend secret plan changed or was not approved")
-                versions = apply_backend_secrets(client, mode, existing, metadata, legacy, required_secrets)
+                versions = apply_backend_secrets(client, mode, existing, metadata, legacy, required_secrets, decommissioned)
                 from scripts.backend_access import render_backend_access
 
                 access = render_backend_access(config, platform, versions)

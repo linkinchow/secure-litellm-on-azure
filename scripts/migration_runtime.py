@@ -492,6 +492,9 @@ def validate_action(config, stage, action):
     require(stage in active_stages(config), "Stage does not apply to the selected deployment mode")
     require(stage in allowed_stages.get(action, set()), "Action does not belong to the selected stage")
     require(deployment_mode(config) != "greenfield" or action not in {"backup-restore", "legacy-hardening", "legacy-access-restrict", "legacy-access-restore", "restore-target"}, "Legacy operations do not apply to greenfield")
+    from scripts.customer_migration import legacy_decommissioned
+    require(not legacy_decommissioned(config) or (action not in {"backup-restore", "legacy-hardening", "legacy-access-restrict", "legacy-access-restore", "restore-target"} and not (action == "monitoring-onboard" and stage == 1)),
+            "The legacy environment is decommissioned; legacy operations are no longer available")
 
 
 def main():

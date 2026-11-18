@@ -108,6 +108,18 @@ def deployment_mode(config):
     return mode
 
 
+def legacy_decommissioned(config):
+    """True once the migrated legacy environment has been removed (top-level legacyDecommissioned: true).
+
+    From then on Key Vault is the only source of the backend secrets: Stage 5 verifies them there instead of
+    re-reading the legacy litellm-env Secret, and every legacy-only operation is refused.
+    """
+    value = config.get("legacyDecommissioned", False)
+    require(value is False or value is True, "legacyDecommissioned must be a boolean literal")
+    require(not value or deployment_mode(config) == "migration", "legacyDecommissioned applies only to a migrated deployment")
+    return value
+
+
 def active_stages(config):
     native = config.get("application", {}).get("authentication", {}).get("mode") == "native"
     return tuple(stage for stage in range(10) if (deployment_mode(config) != "greenfield" or stage != 1) and (not native or stage != 7))
@@ -176,6 +188,7 @@ def stage_fingerprint(config, stage):
         scoped.pop("application", None)
     if stage < 5:
         scoped.pop("databaseAccess", None)
+        scoped.pop("legacyDecommissioned", None)
     if stage < 4:
         scoped.pop("privateIngress", None)
         scoped.pop("certificates", None)
@@ -302,7 +315,8 @@ def validate_config(config, environment):
     required_fields = {"schemaVersion", "environment", "azure", "location", "baseDomain", "ownerEmail", "target", "parameters"}
     if mode == "migration":
         required_fields.add("legacy")
-    require(set(config) - {"governance", "deploymentMode", "privateIngress", "databaseAccess", "application", "proxy", "entra", "auditRuntime", "contentAudit", "observability", "auditGovernance", "dns", "certificates", "legacyAccess", "l3Audit"} == required_fields, "Unexpected or missing customer configuration fields; greenfield must omit legacy")
+    require(set(config) - {"governance", "deploymentMode", "privateIngress", "databaseAccess", "application", "proxy", "entra", "auditRuntime", "contentAudit", "observability", "auditGovernance", "dns", "certificates", "legacyAccess", "l3Audit", "legacyDecommissioned"} == required_fields, "Unexpected or missing customer configuration fields; greenfield must omit legacy")
+    legacy_decommissioned(config)
     if "l3Audit" in config:
         from scripts.optional_l3 import enabled
         enabled(config)

@@ -444,6 +444,20 @@ class LocalExecutionTests(unittest.TestCase):
             local_operation("stage9-edge-release", "apply")
         self.assertEqual(local_operation("monitoring", "apply"), "apply")
 
+    def test_decommissioned_legacy_refuses_legacy_only_steps(self):
+        config, settings = self.prepared()
+        settings["features"] = {"entraMode": "enabled", "allowTrafficRelease": True}
+        config["parameters"].pop("legacy-logging", None)
+        for step in ("backup", "backup-restore", "legacy-logging", "monitoring", "monitoring-onboard", "legacy-hardening", "legacy-access-restrict", "legacy-access-restore", "stage5-restore-target"):
+            enforce_local_policy(settings, step, config)
+        config["legacyDecommissioned"] = True
+        for step in ("backup", "backup-restore", "legacy-logging", "monitoring", "monitoring-onboard", "legacy-hardening", "legacy-access-restrict", "legacy-access-restore", "stage5-restore-target"):
+            with self.subTest(step=step), self.assertRaisesRegex(ValueError, "decommissioned"):
+                enforce_local_policy(settings, step, config)
+        for step in ("connectivity-check", "stage5-backend-secrets", "stage5-schema-migrate", "stage6-application", "stage8-application", "stage9-edge-bind", "stage4-promote-backend-image"):
+            with self.subTest(allowed=step):
+                enforce_local_policy(settings, step, config)
+
     def test_entra_deferral_blocks_identity_and_traffic_not_preparation(self):
         config, settings = self.prepared()
         settings["features"] = {"entraMode": "deferred", "allowTrafficRelease": False}

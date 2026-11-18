@@ -486,6 +486,11 @@ def enforce_local_policy(settings, step, config=None):
     if config and deployment_mode(config) == "greenfield":
         migration_only = {"backup", "connectivity-check", "backup-restore", "legacy-logging", "monitoring", "monitoring-onboard", "legacy-hardening", "legacy-access-restrict", "legacy-access-restore", "stage5-restore-target"}
         require(step not in migration_only, "Greenfield local execution does not run legacy backup, restore, monitoring or access operations")
+    if config:
+        from scripts.customer_migration import legacy_decommissioned
+        if legacy_decommissioned(config):
+            legacy_only = {"backup", "backup-restore", "legacy-logging", "monitoring", "monitoring-onboard", "legacy-hardening", "legacy-access-restrict", "legacy-access-restore", "stage5-restore-target"}
+            require(step not in legacy_only, "The legacy environment is decommissioned; legacy backup, restore, monitoring and access operations are no longer available")
     if config and "application" in config:
         from scripts.backend_manifest import application_authentication
         native = application_authentication(config)["mode"] == "native"
@@ -662,7 +667,12 @@ def run_connectivity_check(config, revision, destination, run=subprocess.run):
     target = None
     if account is not None:
         azure = AzureCommands(config, destination)
-        cluster = probe("legacy-cluster-state", lambda: require_legacy_cluster_running(config, destination, azure))
+        from scripts.customer_migration import legacy_decommissioned
+        if legacy_decommissioned(config):
+            checks.append({"name": "legacy-cluster-state", "status": "skipped", "details": "Legacy environment decommissioned"})
+            cluster = None
+        else:
+            cluster = probe("legacy-cluster-state", lambda: require_legacy_cluster_running(config, destination, azure))
 
         def cluster_read():
             kube = connect_cluster(config, destination, legacy=True)
@@ -711,7 +721,9 @@ def run_connectivity_check(config, revision, destination, run=subprocess.run):
 
 def run_backup_restore(config, settings, revision, destination):
     from scripts.migration_runtime import backup_restore
+    from scripts.customer_migration import legacy_decommissioned
 
+    require(not legacy_decommissioned(config), "The legacy environment is decommissioned; backup-restore is no longer available")
     require_legacy_cluster_running(config, destination)
     image = settings["postgresRestoreImage"]
     previous = os.environ.get("POSTGRES_RESTORE_IMAGE")

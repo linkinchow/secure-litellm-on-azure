@@ -108,6 +108,43 @@ class CustomerMigrationTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "cannot retain"):
                 validate_config(invalid, "test")
 
+    def test_legacy_decommissioned_switch_scope_and_refusals(self):
+        from scripts.customer_migration import legacy_decommissioned, stage_fingerprint, validate_config
+        from scripts.migration_runtime import validate_action
+        config = customer_config()
+        self.assertFalse(legacy_decommissioned(config))
+        gone = copy.deepcopy(config)
+        gone["legacyDecommissioned"] = True
+        self.assertTrue(legacy_decommissioned(gone))
+        validate_config(gone, gone["environment"])
+        for stage in range(5):
+            self.assertEqual(stage_fingerprint(config, stage), stage_fingerprint(gone, stage), f"stage {stage} must not need a re-run")
+        for stage in (5, 6, 8, 9):
+            self.assertNotEqual(stage_fingerprint(config, stage), stage_fingerprint(gone, stage), f"stage {stage} re-runs once")
+        for value in ("true", 1, None, 0):
+            bad = copy.deepcopy(gone)
+            bad["legacyDecommissioned"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "boolean"):
+                legacy_decommissioned(bad)
+        green = copy.deepcopy(gone)
+        green["deploymentMode"] = "greenfield"
+        with self.assertRaisesRegex(ValueError, "only to a migrated"):
+            legacy_decommissioned(green)
+        # Legacy components stay in the configuration as a record: changing them would invalidate Stage 1-4 receipts.
+        self.assertEqual(set(gone["parameters"]), set(config["parameters"]))
+        logged, logged_gone = copy.deepcopy(config), copy.deepcopy(gone)
+        for item in (logged, logged_gone):
+            item["parameters"]["legacy-logging"] = {}
+        validate_config(logged_gone, logged_gone["environment"])
+        for stage in range(5):
+            self.assertEqual(stage_fingerprint(logged, stage), stage_fingerprint(logged_gone, stage), f"stage {stage} with legacy-logging kept")
+        for stage, action in ((0, "backup-restore"), (1, "legacy-hardening"), (1, "legacy-access-restrict"), (1, "legacy-access-restore"), (5, "restore-target"), (1, "monitoring-onboard")):
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "decommissioned"):
+                validate_action(gone, stage, action)
+        for stage, action in ((5, "backend-secrets"), (5, "schema-migrate"), (6, "application"), (9, "edge-bind"), (4, "monitoring-onboard")):
+            with self.subTest(allowed=action):
+                validate_action(gone, stage, action)
+
     def test_greenfield_guide_shows_initialization_without_cloud_calls(self):
         with patch.dict("os.environ", {"CUSTOMER_CONFIG_JSON": json.dumps({"deploymentMode": "greenfield"})}, clear=True), patch("sys.argv", ["migration", "--stage", "5", "--mode", "guide", "--environment", "test"]), patch("sys.stdout", new_callable=io.StringIO) as output, patch("scripts.customer_migration.subprocess.run") as cloud:
             main()

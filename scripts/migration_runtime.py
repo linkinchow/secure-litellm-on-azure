@@ -185,9 +185,54 @@ def check_application(documents, stage, config):
     require(expected.issubset(deployments), "Stage workload set is incomplete")
 
 
+def _leaf_paths(fields, prefix=()):
+    paths = []
+    for key, value in (fields or {}).items():
+        if key == ".":
+            continue
+        paths += _leaf_paths(value, prefix + (key,)) if value else [prefix + (key,)]
+    return paths
+
+
+def runtime_config_handoff(document, live):
+    """True when a server-side apply of this Deployment may take back the ConfigMap pointer from kubectl-patch.
+
+    The runtime-config and model-sync workflows switch the LiteLLM ConfigMap with a JSON patch, which Kubernetes
+    records under the manager "kubectl-patch". A later Stage 6-8 apply (manager llmgw-migration) then conflicts on
+    that single field. The handoff is allowed only when kubectl-patch owns nothing in the spec but the config
+    volume's configMap name, and no manager other than llmgw-migration owns spec fields (apart from the
+    restartedAt annotation of `kubectl rollout restart`, which the manifest never sets). Anything else keeps the
+    normal conflict so it is reviewed separately.
+    """
+    if document.get("kind") != "Deployment" or not live:
+        return False
+    managers = live.get("metadata", {}).get("managedFields")
+    require(isinstance(managers, list) and managers,
+            "Deployment ownership metadata is missing; read it with --show-managed-fields")
+    patched = [entry for entry in managers if entry.get("manager") == "kubectl-patch" and entry.get("fieldsV1", {}).get("f:spec")]
+    if not patched:
+        return False
+    volumes = document.get("spec", {}).get("template", {}).get("spec", {}).get("volumes", [])
+    pointers = {("f:template", "f:spec", "f:volumes", "k:" + json.dumps({"name": volume["name"]}, separators=(",", ":")),
+                 "f:configMap", "f:name") for volume in volumes if "configMap" in volume}
+    restarted = {("f:template", "f:metadata", "f:annotations", "f:kubectl.kubernetes.io/restartedAt")}
+    for entry in managers:
+        spec = entry.get("fieldsV1", {}).get("f:spec")
+        if not spec or entry.get("manager") == "llmgw-migration" or entry.get("subresource") == "status":
+            continue
+        paths = set(_leaf_paths(spec))
+        allowed = pointers if entry.get("manager") == "kubectl-patch" else restarted if entry.get("manager") == "kubectl-rollout" else set()
+        if not paths <= allowed:
+            return False
+    require(live["metadata"].get("uid") and live["metadata"].get("resourceVersion"),
+            "Ownership handoff requires live UID and resourceVersion")
+    return True
+
+
 def publish(config, stage, action, operation, revision, directory, approved, image_public_key=None):
     validate_action(config, stage, action)
     kube = connect_cluster(config, directory, legacy=action == "legacy-hardening")
+    handoffs, ordinary_path, handoff_path = [], None, None
     if action == "cluster-bootstrap":
         documents = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}} for name in ("litellm", "llm-api-ingress", "llm-admin-ingress")]
         path = directory / "workload.yaml"
@@ -234,16 +279,35 @@ def publish(config, stage, action, operation, revision, directory, approved, ima
         check_application(documents, stage, config)
         path = directory / "workload.yaml"
         private_write(path, yaml.safe_dump_all(documents, sort_keys=False))
-        dry = run_command([*kube, "apply", "--server-side", "--field-manager=llmgw-migration", "--dry-run=server", "-f", str(path), "-o", "json"], directory, "server-dry-run")
+        handoffs = []
+        for document in documents:
+            if document["kind"] == "Deployment":
+                current = json.loads(run_command([*kube, "get", "deployment", document["metadata"]["name"], "--ignore-not-found", "--show-managed-fields", "-o", "json"], directory, "ownership-" + document["metadata"]["name"]) or "null")
+                if runtime_config_handoff(document, current):
+                    handoffs.append(document["metadata"]["name"])
+        ordinary_path, handoff_path = path, None
+        if handoffs:
+            # Only the Deployments whose sole foreign owner is the runtime-config pointer are applied with
+            # --force-conflicts; every other object keeps the normal conflict check.
+            ordinary_path, handoff_path = directory / "workload-ordinary.yaml", directory / "workload-handoff.yaml"
+            private_write(ordinary_path, yaml.safe_dump_all([d for d in documents if not (d["kind"] == "Deployment" and d["metadata"]["name"] in handoffs)], sort_keys=False))
+            private_write(handoff_path, yaml.safe_dump_all([d for d in documents if d["kind"] == "Deployment" and d["metadata"]["name"] in handoffs], sort_keys=False))
+        dry = run_command([*kube, "apply", "--server-side", "--field-manager=llmgw-migration", "--dry-run=server", "-f", str(ordinary_path), "-o", "json"], directory, "server-dry-run")
         require(bool(dry.strip()), "Server dry-run returned no objects")
+        if handoff_path:
+            run_command([*kube, "apply", "--server-side", "--field-manager=llmgw-migration", "--force-conflicts", "--dry-run=server", "-f", str(handoff_path), "-o", "json"], directory, "server-dry-run-handoff")
         live = []
         for document in documents:
             live.append(json.loads(run_command([*kube, "get", document["kind"], document["metadata"]["name"], "--ignore-not-found", "-o", "json"], directory, "live-" + document["kind"] + "-" + document["metadata"]["name"]) or "null"))
         plan_contract = {"revision": revision, "config": stage_fingerprint(config, stage), "action": action, "documents": documents, "live": [{"uid": item["metadata"]["uid"], "spec": item.get("spec"), "data": item.get("data"), "annotations": item["metadata"].get("annotations")} if item else None for item in live]}
+        if handoffs:
+            plan_contract["ownershipHandoff"] = handoffs
         if image_public_key is not None:
             plan_contract["imageTrust"] = {"cosignPublicKeySha256": file_sha256(Path(image_public_key))}
         plan_hash = fingerprint(plan_contract)
     summary = {"stage": stage, "action": action, "planSha256": plan_hash, "revision": revision, "stageAccepted": False}
+    if handoffs:
+        summary["ownershipHandoff"] = handoffs
     if action != "legacy-hardening":
         review = {"planSha256": plan_hash, "desiredObjects": documents}
         if action == "application" and image_public_key is not None:
@@ -262,7 +326,9 @@ def publish(config, stage, action, operation, revision, directory, approved, ima
             run_command([*kube, "patch", "deployment", change["name"], "--type=json", "--patch-file", str(patch_path)], directory, "patch-" + change["name"])
             run_command([*kube, "rollout", "status", "deployment/" + change["name"], "--timeout=15m"], directory, "ready-" + change["name"])
     else:
-        run_command([*kube, "apply", "--server-side", "--field-manager=llmgw-migration", "-f", str(path)], directory, "apply")
+        run_command([*kube, "apply", "--server-side", "--field-manager=llmgw-migration", "-f", str(ordinary_path or path)], directory, "apply")
+        if handoff_path:
+            run_command([*kube, "apply", "--server-side", "--field-manager=llmgw-migration", "--force-conflicts", "-f", str(handoff_path)], directory, "apply-handoff")
         for document in documents:
             if document["kind"] == "Deployment":
                 run_command([*kube, "rollout", "status", "deployment/" + document["metadata"]["name"], "--timeout=15m"], directory, "ready-" + document["metadata"]["name"])

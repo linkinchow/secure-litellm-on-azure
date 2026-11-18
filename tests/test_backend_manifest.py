@@ -17,7 +17,7 @@ from scripts.migration_deploy import group_id
 from scripts.runtime_secrets import BACKEND_SECRETS, backend_secrets
 from scripts.native_audit import native_audit_settings, render_native_audit
 from LiteLLM.runtime.application import application_config
-from scripts.migration_runtime import check_application, publish
+from scripts.migration_runtime import check_application, publish, runtime_config_handoff
 from tests.test_customer_migration import customer_config
 
 
@@ -234,6 +234,75 @@ class BackendManifestTests(unittest.TestCase):
                 publish(config, 6, "application", "plan", "a" * 40, path, "")
             with self.assertRaisesRegex(ValueError, "approved authentication and audit configuration"):
                 publish(config, 7, "application", "plan", "a" * 40, path, "")
+
+    def test_runtime_config_pointer_is_taken_back_only_when_it_is_the_sole_foreign_owner(self):
+        pointer = {"f:template": {"f:spec": {"f:volumes": {'k:{"name":"config"}': {"f:configMap": {"f:name": {}}}}}}}
+        restarted = {"f:template": {"f:metadata": {"f:annotations": {"f:kubectl.kubernetes.io/restartedAt": {}}}}}
+        document = {"kind": "Deployment", "metadata": {"name": "litellm"},
+                    "spec": {"template": {"spec": {"volumes": [{"name": "config", "configMap": {"name": "litellm-config-new"}},
+                                                               {"name": "secrets", "csi": {"driver": "secrets-store.csi.k8s.io"}}]}}}}
+
+        def live(*entries):
+            return {"metadata": {"uid": "uid-1", "resourceVersion": "42", "managedFields": [
+                {"manager": "llmgw-migration", "operation": "Apply", "fieldsV1": {"f:spec": {"f:replicas": {}, "f:template": {}}}},
+                {"manager": "kube-controller-manager", "operation": "Update", "subresource": "status", "fieldsV1": {"f:status": {}}},
+                *entries]}}
+
+        patched = {"manager": "kubectl-patch", "operation": "Update", "fieldsV1": {"f:spec": pointer}}
+        self.assertTrue(runtime_config_handoff(document, live(patched)))
+        self.assertTrue(runtime_config_handoff(document, live(patched, {"manager": "kubectl-rollout", "operation": "Update", "fieldsV1": {"f:spec": restarted}})))
+        self.assertFalse(runtime_config_handoff(document, live()), "no runtime-config pointer, nothing to take back")
+        self.assertFalse(runtime_config_handoff(document, None))
+        self.assertFalse(runtime_config_handoff({**document, "kind": "ConfigMap"}, live(patched)))
+        wider = copy.deepcopy(patched)
+        wider["fieldsV1"]["f:spec"]["f:template"]["f:spec"]["f:containers"] = {'k:{"name":"litellm"}': {"f:image": {}}}
+        self.assertFalse(runtime_config_handoff(document, live(wider)), "kubectl-patch owns more than the pointer")
+        other_volume = {"manager": "kubectl-patch", "operation": "Update", "fieldsV1": {"f:spec": {"f:template": {"f:spec": {"f:volumes": {'k:{"name":"secrets"}': {"f:configMap": {"f:name": {}}}}}}}}}
+        self.assertFalse(runtime_config_handoff(document, live(other_volume)), "only a configMap volume of this manifest qualifies")
+        edited = {"manager": "kubectl-edit", "operation": "Update", "fieldsV1": {"f:spec": {"f:template": {"f:spec": {"f:nodeSelector": {}}}}}}
+        self.assertFalse(runtime_config_handoff(document, live(patched, edited)), "a third manager keeps the normal conflict")
+        rollout = {"manager": "kubectl-rollout", "operation": "Update", "fieldsV1": {"f:spec": {**restarted, "f:replicas": {}}}}
+        self.assertFalse(runtime_config_handoff(document, live(patched, rollout)))
+        with self.assertRaisesRegex(ValueError, "show-managed-fields"):
+            runtime_config_handoff(document, {"metadata": {"uid": "uid-1", "resourceVersion": "42"}})
+
+    def test_stage6_forces_only_the_deployment_whose_pointer_a_runtime_config_change_set(self):
+        config = backend_customer()
+        platform = {"keyVaultName": "synthetic-backend", "workloadIdentityClientId": "33333333-3333-4333-8333-333333333333", "workloadIdentityPrincipalId": "44444444-4444-4444-8444-444444444444", "managedRedisHostName": "synthetic.westus.redis.azure.net"}
+        versions = {name: {"id": f"https://synthetic-backend.vault.azure.net/secrets/{name}/" + "a" * 32, "version": "a" * 32} for name in BACKEND_SECRETS}
+        documents = render_backend_manifest(config, platform, versions, "synthetic.postgres.database.azure.com", "10.30.8.0/24")
+        litellm = next(d for d in documents if d["kind"] == "Deployment" and d["metadata"]["name"] == "litellm")
+        volume = next(v["name"] for v in litellm["spec"]["template"]["spec"]["volumes"] if "configMap" in v)
+        owned = {"metadata": {"name": "litellm", "uid": "uid-1", "resourceVersion": "42", "managedFields": [
+            {"manager": "llmgw-migration", "operation": "Apply", "fieldsV1": {"f:spec": {"f:template": {}}}},
+            {"manager": "kubectl-patch", "operation": "Update", "fieldsV1": {"f:spec": {"f:template": {"f:spec": {"f:volumes": {
+                "k:" + json.dumps({"name": volume}, separators=(",", ":")): {"f:configMap": {"f:name": {}}}}}}}}}]}}
+
+        def command(arguments, directory, label, **kwargs):
+            if label == "ownership-litellm":
+                return json.dumps(owned)
+            return "{}" if label in {"server-dry-run", "server-dry-run-handoff"} else ""
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "temp") as directory, patch.dict("os.environ", {}, clear=True), patch("scripts.migration_runtime.connect_cluster", return_value=["kubectl"]), patch("scripts.backend_manifest.prepare_backend_documents", return_value=documents), patch("scripts.migration_runtime.run_command", side_effect=command) as execute:
+            path = Path(directory)
+            publish(config, 6, "application", "plan", "a" * 40, path, "")
+            summary = json.loads((path / "runtime-summary.json").read_text())
+            self.assertEqual(summary["ownershipHandoff"], ["litellm"])
+            forced = [call.args[0] for call in execute.call_args_list if "--force-conflicts" in call.args[0]]
+            self.assertEqual(len(forced), 1)
+            self.assertIn("--dry-run=server", forced[0])
+            handoff = list(yaml.safe_load_all((path / "workload-handoff.yaml").read_text()))
+            self.assertEqual([(d["kind"], d["metadata"]["name"]) for d in handoff], [("Deployment", "litellm")])
+            ordinary = list(yaml.safe_load_all((path / "workload-ordinary.yaml").read_text()))
+            self.assertNotIn(("Deployment", "litellm"), [(d["kind"], d["metadata"]["name"]) for d in ordinary])
+            self.assertEqual(len(ordinary) + 1, len(documents))
+            publish(config, 6, "application", "execute", "a" * 40, path, summary["planSha256"])
+            applied = [call.args[0] for call in execute.call_args_list if "apply" in call.args[0] and "--dry-run=server" not in call.args[0]]
+            self.assertEqual(["--force-conflicts" in c for c in applied], [False, True], "ordinary objects first, then the handoff")
+            owned["metadata"]["managedFields"] = owned["metadata"]["managedFields"][:1]
+            publish(config, 6, "application", "plan", "a" * 40, path, "")
+            self.assertNotEqual(json.loads((path / "runtime-summary.json").read_text())["planSha256"], summary["planSha256"],
+                                "the handoff is part of the approved plan")
 
     def test_native_stage6_verifies_private_ingress_after_backend_rollout(self):
         config = backend_customer()

@@ -46,6 +46,22 @@ class OptionalL3Tests(unittest.TestCase):
         self.assertIn("allowSharedKeyAccess: false", template)
         self.assertNotIn("daysAfterModificationGreaterThan: 30", template)
 
+    def test_key_owner_sync_is_opt_in_and_reads_only_its_own_secret(self):
+        template = (ROOT / "infra/optional-l3/main.bicep").read_text()
+        self.assertIn("param ownerSyncVaultName string = ''", template)
+        self.assertIn("var ownerSync = !empty(ownerSyncVaultName)", template)
+        # Disabled keeps the existing DCR content identical, so current deployments see no drift.
+        self.assertIn("}, ownerSync ? { 'Custom-L3KeyOwner_CL': { columns: ownerColumns } } : {})", template)
+        self.assertIn("resource ownerTable 'Microsoft.OperationalInsights/workspaces/tables@2023-09-01' = if (ownerSync)", template)
+        # Owner rows live as long as the index, so every kept record stays attributable.
+        owner_table = template.split("resource ownerTable", 1)[1].split("\nresource ", 1)[0]
+        self.assertIn("retentionInDays: contentRetentionDays", owner_table)
+        # The backend vault also holds the Master Key and Salt: grant Secrets User on the single secret only.
+        reader = template.split("resource ownerSecretReader", 1)[1].split("\nresource ", 1)[0]
+        self.assertIn("scope: ownerSecret", reader)
+        self.assertIn("4633458b-17de-408a-b874-0445c86b69e6", reader)
+        self.assertNotIn("scope: ownerVault", template)
+
     def test_documented_email_resolution_uses_customer_config_and_user_mail_only(self):
         runbook = (ROOT / "docs/litellm-optional-l3-runbook-zh.md").read_text()
         source = next(snippet for snippet in re.findall(r"```bash\n(.*?)\n```", runbook, re.S)

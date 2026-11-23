@@ -257,6 +257,9 @@ AKS没有内置ZRS磁盘StorageClass，沿用`managed-csi`的LRS盘会把副本�
    公网出口IPv4/CIDR：账户改为公网Enabled、默认拒绝、仅放行这些地址，私有终结点照常可用；
    共享密钥仍禁用，读取仍须Entra账号及Blob数据角色，访问记入`l3-storage-access-audit`。
    DCE不受影响，保持私网。不填全网段，不为排障临时放开。
+10. `ownerSyncVaultName`默认为空，不启用Key归属同步。填写后端Key Vault名称后，新增`L3KeyOwner_CL`表
+   （保留期同`contentRetentionDays`）和DCR数据流，并只在`ownerSyncSecretName`（默认`l3-owner-sync-key`）
+   这一个密钥上授予L3写入身份Key Vault Secrets User；该密钥须先按6.3节创建，否则部署失败。
 
 只读盘点示例，输出均为元数据：
 
@@ -722,6 +725,72 @@ node l3-audit/dist/src/admin.js release --case case20261016 --confirm case202610
 解除hold与删除容器不是事务；中途失败时必须核对实际hold/对象状态，不能把失败当成功。
 IT管理员本身可以解除保全，这是本期简化权限边界，不是双人审批或不可撤销证据库。
 Azure管理操作有Activity Log；本期不建设独立逐条原文读取审批/审计服务。
+
+### 6.3 按用户查询：Key 归属对照表（可选）
+
+L3只看到调用方的Key并保存其哈希，不知道Key属于谁；Key或用户被删除后无法再从LiteLLM管理界面对应到人。
+开启后，每小时一次的CronJob `l3-owner-sync`把“Key哈希 → Key名称、用户ID、邮箱、团队、状态、删除时间”快照
+写入`L3KeyOwner_CL`，包括LiteLLM归档的已删除Key（`/key/list?status=deleted`），HTTP和WebSocket记录都能关联，
+历史记录也能对上。用户被删除后，表中最近一次非空邮箱仍保留到表的保留期结束。不改请求链路，不换LiteLLM镜像。
+
+| 组件 | 说明 |
+| --- | --- |
+| 只读身份 | LiteLLM用户`l3-owner-sync`，角色`proxy_admin_viewer`；Key只允许`/key/list`、`/team/list`，不能调模型、不能修改任何对象 |
+| 密钥 | 存后端Key Vault `l3-owner-sync-key`，CronJob经CSI只读挂载；L3写入身份只能读这一个密钥 |
+| 任务 | 复用L3镜像（`node dist/src/owners.js`），服务账号`l3-audit`；Pod标签`l3-owner-sync`，不会被L3 Service选中；独立出站策略，网关只为它放行4000端口 |
+| 数据 | 每次写全量快照（不含管理界面会话Key），约每小时“Key数量”行；不含Key明文 |
+
+**启用（每步先审核）：**
+
+1. 在LiteLLM Pod里创建只读用户和Key，Key只经内存文件写入Key Vault，不显示：
+
+```bash
+P=$(kubectl -n litellm get pods -o name | grep '^pod/litellm-' | head -1)
+kubectl -n litellm exec -i "$P" -- python - --check < l3-audit/tools/owner-sync-key.py   # 只读：确认尚无同名Key
+umask 077; F=$(mktemp -p /dev/shm)
+kubectl -n litellm exec -i "$P" -- python - < l3-audit/tools/owner-sync-key.py > "$F"
+test -s "$F" && az keyvault secret set --vault-name "$BACKEND_VAULT" --name l3-owner-sync-key   --file "$F" --encoding utf-8 --query id -o tsv; shred -u "$F"
+```
+
+2. 第3节参数加`ownerSyncVaultName=$BACKEND_VAULT`，What-if预期只新增`L3KeyOwner_CL`表、DCR新增一个数据流、
+   一条密钥级角色分配；部署后`deploymentSettings.ownerSync`非空。
+3. 按第4节重新渲染、server dry-run和apply工作负载，新增`SecretProviderClass`、`CronJob`和两条`NetworkPolicy`
+   各一个，StatefulSet不变。
+4. 手动触发一次并核对：
+
+```bash
+kubectl -n litellm create job l3-owner-sync-manual --from=cronjob/l3-owner-sync
+kubectl -n litellm wait --for=condition=complete job/l3-owner-sync-manual --timeout=10m
+kubectl -n litellm logs job/l3-owner-sync-manual   # {"event":"l3-owner-sync","live":N,"deleted":M,"written":K,"teamAliases":true}
+kubectl -n litellm delete job l3-owner-sync-manual
+```
+
+**查询：**CLI加`--with-owner`返回每条记录的Key名称、用户ID、邮箱、团队和Key状态；`--user`按邮箱或用户ID过滤（隐含`--with-owner`）：
+
+```bash
+node l3-audit/dist/src/admin.js query --workspace "$LAW_WORKSPACE_ID" --hours 168 --user "someone@example.com"
+```
+
+门户KQL写法（关联最近状态和最近一次非空邮箱）：
+
+```kusto
+let owners = L3KeyOwner_CL | where TimeGenerated > ago(730d)
+| summarize arg_max(TimeGenerated, KeyAlias, UserId, TeamAlias, Status, DeletedAt) by KeyHash
+| join kind=leftouter (L3KeyOwner_CL | where TimeGenerated > ago(730d) and isnotempty(UserEmail)
+  | summarize arg_max(TimeGenerated, UserEmail) by KeyHash) on KeyHash;
+L3Audit_CL | where TimeGenerated > ago(1d) | extend KeyHash = tostring(Record.keyHash)
+| where KeyHash != '' | join kind=leftouter owners on KeyHash
+| project TimeGenerated, path = tostring(Record.path), model = tostring(Record.model), UserEmail, UserId,
+          KeyAlias, TeamAlias, Status, DeletedAt, blob = tostring(Record.blob)
+```
+
+**运行与限制：**
+
+- 健康检查：`kubectl -n litellm get cronjob l3-owner-sync`和最近Job状态；连续失败时L3审计本身不受影响，只是新Key的归属滞后。
+- 新建后1小时内被调用的Key，在下一次同步前查不到归属；删除的Key由LiteLLM归档，下次同步仍会写入。
+- `keyHash`为空的记录（客户端未用`Authorization: Bearer`传Key）无法关联。
+- 只读Key轮换：在管理界面删除`l3-owner-sync`这把Key，重复启用第1步（Key Vault写入新版本），下次Job自动使用新版本。
+- 停用：参数`ownerSyncVaultName`改回空并重新部署和渲染；已写入的行按保留期自然过期。
 
 ## 7. 上线验收清单
 

@@ -36,12 +36,24 @@ export class AzureDelivery implements Delivery {
     }
   }
   async index(index: Index): Promise<void> {
-    const token = await this.credential.getToken('https://monitor.azure.com/.default');
-    const response = await fetch(`${this.config.dce.replace(/\/$/, '')}/dataCollectionRules/${this.config.dcr}/streams/Custom-L3Audit_CL?api-version=2023-01-01`, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
-      headers: { authorization: `Bearer ${token.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify([{ TimeGenerated: new Date().toISOString(), Record: index }]),
-    });
-    if (!response.ok) throw new Error(`LAW ingestion failed: ${response.status}`);
+    await ingest(this.config, this.credential, 'Custom-L3Audit_CL', [{ TimeGenerated: new Date().toISOString(), Record: index }]);
   }
+}
+export function ingestionTarget(env = process.env): Pick<Settings, 'dce' | 'dcr'> {
+  const value = { dce: env.L3_DCE_URL ?? '', dcr: env.L3_DCR_ID ?? '' };
+  if (!/^https:\/\/[a-z0-9.-]+\.ingest\.monitor\.azure\.com\/?$/.test(value.dce) || !/^dcr-[a-f0-9]{32}$/.test(value.dcr)) {
+    throw new Error('Invalid L3 ingestion destination');
+  }
+  return value;
+}
+// One Logs Ingestion call; callers keep each batch well under the 1 MB request limit.
+export async function ingest(target: Pick<Settings, 'dce' | 'dcr'>, credential: Pick<DefaultAzureCredential, 'getToken'>,
+  stream: string, rows: object[]): Promise<void> {
+  const token = await credential.getToken('https://monitor.azure.com/.default');
+  const response = await fetch(`${target.dce.replace(/\/$/, '')}/dataCollectionRules/${target.dcr}/streams/${stream}?api-version=2023-01-01`, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { authorization: `Bearer ${token.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(rows),
+  });
+  if (!response.ok) throw new Error(`LAW ingestion failed: ${response.status}`);
 }

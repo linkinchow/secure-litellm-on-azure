@@ -38,19 +38,32 @@ export async function runAdmin(input: string[], sink = new AzureDelivery(setting
     if (!Number.isInteger(hours) || hours < 1 || hours > 720) throw new Error('Hours must be 1..720');
     const id = option('id', false), model = option('model', false), key = option('key-hash', false);
     const call = option('call-id', false), responseId = option('response-id', false);
+    const user = option('user', false), withOwner = args.includes('--with-owner') || Boolean(user);
+    if (user && !/^[a-zA-Z0-9_.@+:-]{1,256}$/.test(user)) throw new Error('Invalid query filter');
     for (const value of [id, model, key, call]) if (value && !/^[a-zA-Z0-9_.:/-]{1,128}$/.test(value)) throw new Error('Invalid query filter');
     // A Spend Logs request_id is the response id; the index only keeps its hash.
     if (responseId && (responseId.length > 2048 || /[\s\u0000-\u001f]/.test(responseId))) throw new Error('Invalid query filter');
     const filters = [[id, 'id'], [model, 'model'], [key, 'keyHash'], [call, 'callId'],
       [responseId && sha(responseId), 'responseHash']]
       .filter(([value]) => value).map(([value, field]) => `| where tostring(Record.${field}) == '${value}'`).join('\n');
-    const query = `L3Audit_CL | where TimeGenerated > ago(${hours}h)
+    // Owners come from the L3KeyOwner_CL snapshots: the latest row names the key's state, and the latest
+    // non-empty email survives the user's own deletion for as long as the table keeps it.
+    const owners = `let owners = L3KeyOwner_CL | where TimeGenerated > ago(730d)
+| summarize arg_max(TimeGenerated, KeyAlias, UserId, TeamId, TeamAlias, Status, DeletedAt) by KeyHash
+| join kind=leftouter (L3KeyOwner_CL | where TimeGenerated > ago(730d) and isnotempty(UserEmail)
+  | summarize arg_max(TimeGenerated, UserEmail) by KeyHash) on KeyHash
+| project KeyHash, KeyAlias, UserId, UserEmail, TeamId, TeamAlias, KeyStatus=Status, KeyDeletedAt=DeletedAt;
+`;
+    const query = `${withOwner ? owners : ''}L3Audit_CL | where TimeGenerated > ago(${hours}h)
 | where tostring(Record.path) != '/l3/health'
 ${filters}
 | extend id=tostring(Record.id)
 | summarize arg_max(TimeGenerated, *) by id
-| top 100 by TimeGenerated desc
-| project TimeGenerated, Record`;
+${withOwner ? `| extend KeyHash=tostring(Record.keyHash)
+| join kind=leftouter owners on KeyHash
+${user ? `| where UserEmail =~ '${user}' or UserId == '${user}'
+` : ''}` : ''}| top 100 by TimeGenerated desc
+| project TimeGenerated, Record${withOwner ? ', KeyAlias, UserId, UserEmail, TeamAlias, KeyStatus, KeyDeletedAt' : ''}`;
     const token = await sink.credential.getToken('https://api.loganalytics.io/.default');
     const response = await fetch(`https://api.loganalytics.azure.com/v1/workspaces/${workspace}/query`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60000),

@@ -28,8 +28,29 @@ param zoneRedundant bool = false
 param contentRetentionDays int = 30
 @description('Public IPv4 addresses or CIDRs allowed to reach the content storage account. Empty keeps public network access Disabled; access still needs Entra RBAC either way.')
 param contentPublicIpAllowlist array = []
+@description('Backend Key Vault holding the read-only LiteLLM key for the key owner sync. Empty disables the sync; the secret must exist before this deployment.')
+param ownerSyncVaultName string = ''
+@description('Secret with the proxy_admin_viewer key the sync uses to list live and deleted keys. The writer identity can read only this secret.')
+param ownerSyncSecretName string = 'l3-owner-sync-key'
 
 var prefix = 'l3-${storageAccountName}'
+var ownerSync = !empty(ownerSyncVaultName)
+var ownerColumns = [
+  { name: 'TimeGenerated', type: 'datetime' }
+  { name: 'SyncId', type: 'string' }
+  { name: 'KeyHash', type: 'string' }
+  { name: 'KeyAlias', type: 'string' }
+  { name: 'UserId', type: 'string' }
+  { name: 'UserEmail', type: 'string' }
+  { name: 'UserAlias', type: 'string' }
+  { name: 'TeamId', type: 'string' }
+  { name: 'TeamAlias', type: 'string' }
+  { name: 'Status', type: 'string' }
+  { name: 'CreatedAt', type: 'datetime' }
+  { name: 'ExpiresAt', type: 'datetime' }
+  { name: 'DeletedAt', type: 'datetime' }
+  { name: 'DeletedBy', type: 'string' }
+]
 resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = if (enableAlerts) {
   name: '${prefix}-alerts'
   location: 'global'
@@ -194,6 +215,17 @@ resource table 'Microsoft.OperationalInsights/workspaces/tables@2023-09-01' = {
     }
   }
 }
+// Hourly keyHash -> owner snapshots; kept as long as the index so every kept record stays attributable.
+resource ownerTable 'Microsoft.OperationalInsights/workspaces/tables@2023-09-01' = if (ownerSync) {
+  parent: workspace
+  name: 'L3KeyOwner_CL'
+  properties: {
+    plan: 'Analytics'
+    retentionInDays: contentRetentionDays
+    totalRetentionInDays: contentRetentionDays
+    schema: { name: 'L3KeyOwner_CL', columns: ownerColumns }
+  }
+}
 resource dce 'Microsoft.Insights/dataCollectionEndpoints@2023-03-11' = {
   name: '${prefix}-dce'
   location: location
@@ -204,23 +236,45 @@ resource dcr 'Microsoft.Insights/dataCollectionRules@2023-03-11' = {
   location: location
   properties: {
     dataCollectionEndpointId: dce.id
-    streamDeclarations: {
+    streamDeclarations: union({
       'Custom-L3Audit_CL': {
         columns: [
           { name: 'TimeGenerated', type: 'datetime' }
           { name: 'Record', type: 'dynamic' }
         ]
       }
-    }
+    }, ownerSync ? { 'Custom-L3KeyOwner_CL': { columns: ownerColumns } } : {})
     destinations: { logAnalytics: [{ name: 'law', workspaceResourceId: workspace.id }] }
-    dataFlows: [{
+    dataFlows: concat([{
       streams: ['Custom-L3Audit_CL']
       destinations: ['law']
       transformKql: 'source'
       outputStream: 'Custom-L3Audit_CL'
-    }]
+    }], ownerSync ? [{
+      streams: ['Custom-L3KeyOwner_CL']
+      destinations: ['law']
+      transformKql: 'source'
+      outputStream: 'Custom-L3KeyOwner_CL'
+    }] : [])
   }
-  dependsOn: [table]
+  dependsOn: [table, ownerTable]
+}
+resource ownerVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = if (ownerSync) {
+  name: ownerSyncVaultName
+}
+resource ownerSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = if (ownerSync) {
+  parent: ownerVault
+  name: ownerSyncSecretName
+}
+// Key Vault Secrets User on this one secret only: the backend vault also holds the Master Key and Salt.
+resource ownerSecretReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (ownerSync) {
+  scope: ownerSecret
+  name: guid(ownerVault.id, ownerSyncSecretName, identity.id)
+  properties: {
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
+  }
 }
 resource writerLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: dcr
@@ -343,6 +397,7 @@ output deploymentSettings object = {
   dce: dce.properties.logsIngestion.endpoint
   dcr: dcr.properties.immutableId
   zoneRedundant: zoneRedundant
+  ownerSync: ownerSync ? { vaultName: ownerSyncVaultName, secretName: ownerSyncSecretName, tenantId: tenant().tenantId } : null
 }
 output workspaceId string = workspace.properties.customerId
 output privateEndpoints array = [blobPe.id, monitorPe.id]

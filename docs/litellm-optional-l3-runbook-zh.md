@@ -756,7 +756,8 @@ test -s "$F" && az keyvault secret set --vault-name "$BACKEND_VAULT" --name l3-o
    一条密钥级角色分配；部署后`deploymentSettings.ownerSync`非空。
 3. 按第4节重新渲染、server dry-run和apply工作负载，新增`SecretProviderClass`、`CronJob`和两条`NetworkPolicy`
    各一个，StatefulSet不变。
-4. 手动触发一次并核对：
+4. 部署后约10分钟（DCR新数据流生效前写入会返回`LAW ingestion failed: 400`，Job按`backoffLimit`重试后失败，
+   下一个整点自动恢复），手动触发一次并核对：
 
 ```bash
 kubectl -n litellm create job l3-owner-sync-manual --from=cronjob/l3-owner-sync

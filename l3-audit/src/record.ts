@@ -89,6 +89,7 @@ export class Capture {
       model: '', previousResponseHash: '', responseHash: '', callId: '', status: 0, outcome: 'unverified', gap: '',
       capturedBytes: 0, observedBytes: 0, contentSha256: '', blob: '', risk: '' };
   }
+  get done(): boolean { return this.finished; }
   gap(reason: string): void { if (!this.index.gap) this.index.gap = reason; }
   setEncoding(direction: Part['direction'], value: unknown): void {
     if (value === undefined) return;

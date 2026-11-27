@@ -5,12 +5,28 @@ import { Capture, label, object, paths, wsPaths, type Budget, type Emit, type Ou
 import { Session } from './websocket.js';
 import { signal } from './queue.js';
 
-export function createProxy(upstream: URL, emit: Emit, counters: () => unknown): http.Server {
+export interface ProxyOptions { maxCaptureMs?: number; sweepMs?: number }
+// A capture holds shared memory budget until it finishes. Anything that still holds it after this long is reclaimed
+// and recorded as a gap; the call itself is left alone (business first).
+export const MAX_CAPTURE_MS = 30 * 60 * 1000;
+export function createProxy(upstream: URL, emit: Emit, counters: () => unknown, budget: Budget = { bytes: 0 },
+  options: ProxyOptions = {}): http.Server {
   if (upstream.protocol !== 'http:' || upstream.username || upstream.password || upstream.pathname !== '/') {
     throw new Error('Upstream must be a fixed internal HTTP origin');
   }
-  const budget: Budget = { bytes: 0 };
   let sessions = 0;
+  const active = new Map<Capture, number>();
+  const maxCaptureMs = options.maxCaptureMs ?? MAX_CAPTURE_MS;
+  const sweeper = setInterval(() => {
+    const now = Date.now();
+    for (const [capture, started] of active) {
+      if (capture.done) { active.delete(capture); continue; }
+      if (now - started > maxCaptureMs) {
+        active.delete(capture); capture.gap('capture-timeout'); capture.finish('incomplete'); signal('capture-timeout');
+      }
+    }
+  }, options.sweepMs ?? 60000);
+  sweeper.unref();
   const headers = (input: IncomingHttpHeaders): IncomingHttpHeaders => {
     const result = { ...input };
     // Passive frame parsing requires no compression; don't negotiate it upstream.
@@ -27,8 +43,16 @@ export function createProxy(upstream: URL, emit: Emit, counters: () => unknown):
       ? new Capture('http', path, request.headers.authorization, budget, emit) : undefined;
     capture?.setEncoding('request', request.headers['content-encoding']);
     const uri = new URL(request.url ?? '/', upstream);
-    if (uri.origin !== upstream.origin) { response.writeHead(400).end(); return; }
+    if (uri.origin !== upstream.origin) { capture?.finish('failed'); response.writeHead(400).end(); return; }
+    if (capture) active.set(capture, Date.now());
     const outgoing = http.request(uri, { method: request.method, headers: request.headers });
+    let upstreamResponse: http.IncomingMessage | undefined;
+    // Registered before any upstream answer: a client that leaves while the model is still thinking must end the
+    // capture too, or its bytes stay charged to the shared budget forever.
+    response.on('close', () => {
+      if (response.writableFinished) return;
+      capture?.finish('disconnected'); outgoing.destroy(); upstreamResponse?.destroy();
+    });
     let requestComplete = false;
     const requestTap = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
@@ -40,6 +64,7 @@ export function createProxy(upstream: URL, emit: Emit, counters: () => unknown):
       },
     });
     outgoing.on('response', incoming => {
+      upstreamResponse = incoming;
       if (capture) {
         capture.index.status = incoming.statusCode ?? 0;
         capture.index.callId = label(incoming.headers['x-litellm-call-id']);
@@ -89,9 +114,6 @@ export function createProxy(upstream: URL, emit: Emit, counters: () => unknown):
           : sse ? terminal ?? 'incomplete' : 'completed');
       });
       incoming.on('error', () => { capture?.finish('incomplete'); response.destroy(); });
-      response.on('close', () => {
-        if (!response.writableFinished) { capture?.finish('disconnected'); incoming.destroy(); }
-      });
       incoming.pipe(responseTap).pipe(response);
     });
     outgoing.on('error', () => {
@@ -151,5 +173,6 @@ export function createProxy(upstream: URL, emit: Emit, counters: () => unknown):
     outgoing.end();
   });
   server.requestTimeout = 0;
+  server.on('close', () => clearInterval(sweeper));
   return server;
 }

@@ -9,23 +9,26 @@ export interface ProxyOptions { maxCaptureMs?: number; sweepMs?: number }
 // A capture holds shared memory budget until it finishes. Anything that still holds it after this long is reclaimed
 // and recorded as a gap; the call itself is left alone (business first).
 export const MAX_CAPTURE_MS = 30 * 60 * 1000;
+// Ends every capture open longer than maxMs; the traffic itself is not touched.
+export function sweepCaptures(budget: Budget, maxMs: number, now = Date.now()): number {
+  let reclaimed = 0;
+  for (const [capture, started] of budget.open ?? []) {
+    if (capture.done) { budget.open?.delete(capture); continue; }
+    if (now - started > maxMs) {
+      capture.gap('capture-timeout'); capture.finish('incomplete'); reclaimed++; signal('capture-timeout');
+    }
+  }
+  return reclaimed;
+}
 export function createProxy(upstream: URL, emit: Emit, counters: () => unknown, budget: Budget = { bytes: 0 },
   options: ProxyOptions = {}): http.Server {
   if (upstream.protocol !== 'http:' || upstream.username || upstream.password || upstream.pathname !== '/') {
     throw new Error('Upstream must be a fixed internal HTTP origin');
   }
   let sessions = 0;
-  const active = new Map<Capture, number>();
+  budget.open ??= new Map();
   const maxCaptureMs = options.maxCaptureMs ?? MAX_CAPTURE_MS;
-  const sweeper = setInterval(() => {
-    const now = Date.now();
-    for (const [capture, started] of active) {
-      if (capture.done) { active.delete(capture); continue; }
-      if (now - started > maxCaptureMs) {
-        active.delete(capture); capture.gap('capture-timeout'); capture.finish('incomplete'); signal('capture-timeout');
-      }
-    }
-  }, options.sweepMs ?? 60000);
+  const sweeper = setInterval(() => sweepCaptures(budget, maxCaptureMs), options.sweepMs ?? 60000);
   sweeper.unref();
   const headers = (input: IncomingHttpHeaders): IncomingHttpHeaders => {
     const result = { ...input };
@@ -44,7 +47,6 @@ export function createProxy(upstream: URL, emit: Emit, counters: () => unknown, 
     capture?.setEncoding('request', request.headers['content-encoding']);
     const uri = new URL(request.url ?? '/', upstream);
     if (uri.origin !== upstream.origin) { capture?.finish('failed'); response.writeHead(400).end(); return; }
-    if (capture) active.set(capture, Date.now());
     const outgoing = http.request(uri, { method: request.method, headers: request.headers });
     let upstreamResponse: http.IncomingMessage | undefined;
     // Registered before any upstream answer: a client that leaves while the model is still thinking must end the

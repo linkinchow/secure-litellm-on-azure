@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
-import { createProxy } from '../src/proxy.js';
+import { createProxy, sweepCaptures } from '../src/proxy.js';
+import { Session } from '../src/websocket.js';
 import type { Budget, RecordEnvelope } from '../src/record.js';
 
 async function listen(server: http.Server): Promise<URL> {
@@ -96,4 +97,21 @@ test('normal and streamed calls still release exactly what they captured', async
     assert.deepEqual(records.map(r => r.index.outcome), ['completed', 'completed']);
     assert.equal(budget.bytes, 0);
   } finally { await close(proxy, upstream); }
+});
+
+test('a WebSocket turn that never ends is reclaimed by the same watchdog', () => {
+  const budget: Budget = { bytes: 0, open: new Map() }, records: RecordEnvelope[] = [];
+  const session = new Session('/v1/responses', 'Bearer local-test-secret', budget, r => records.push(r), () => {});
+  // A masked client text frame with a response.create event; the server never answers.
+  const payload = Buffer.from(JSON.stringify({ type: 'response.create', model: 'coding', input: 'x'.repeat(5000) }));
+  const mask = Buffer.from([1, 2, 3, 4]);
+  const header = Buffer.from([0x81, 0x80 | 126, payload.length >> 8, payload.length & 255]);
+  session.client.feed(Buffer.concat([header, mask, Buffer.from(payload.map((byte, i) => byte ^ mask[i % 4]!))]));
+  assert.ok(budget.bytes > 0); assert.equal(budget.open?.size, 1);
+  assert.equal(sweepCaptures(budget, 30 * 60 * 1000), 0, 'young captures are left alone');
+  assert.equal(sweepCaptures(budget, 30 * 60 * 1000, Date.now() + 31 * 60 * 1000), 1);
+  assert.equal(budget.bytes, 0); assert.equal(budget.open?.size, 0);
+  assert.equal(records.length, 1); assert.equal(records[0]!.index.transport, 'wss'); assert.equal(records[0]!.index.gap, 'capture-timeout');
+  session.close();
+  assert.equal(records.length, 1, 'closing the session later does not emit the turn twice');
 });

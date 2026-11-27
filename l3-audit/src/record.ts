@@ -75,7 +75,9 @@ function largeMetadata(text: string): Record<string, unknown> {
   }
   return result;
 }
-export interface Budget { bytes: number }
+// Bytes held by captures still in progress, shared per process. `open` lists those captures with their start time so a
+// watchdog can reclaim any that never reach finish(), whatever path left them open (HTTP or WebSocket).
+export interface Budget { bytes: number; open?: Map<Capture, number> }
 export type Emit = (record: RecordEnvelope) => void;
 export class Capture {
   readonly index: Index;
@@ -85,6 +87,7 @@ export class Capture {
   constructor(transport: Index['transport'], path: string, authorization: string | undefined,
     private readonly budget: Budget, private readonly emit: Emit) {
     const id = randomUUID(), observedAt = new Date().toISOString();
+    budget.open?.set(this, Date.now());
     this.index = { id, observedAt, transport, path, keyHash: authorization ? sha(authorization.replace(/^Bearer\s+/i, '')) : '',
       model: '', previousResponseHash: '', responseHash: '', callId: '', status: 0, outcome: 'unverified', gap: '',
       capturedBytes: 0, observedBytes: 0, contentSha256: '', blob: '', risk: '' };
@@ -142,6 +145,7 @@ export class Capture {
     this.index.contentSha256 = sha(JSON.stringify(parts));
     this.index.blob = `content/${this.index.observedAt.slice(0, 10).replaceAll('-', '/')}/${this.index.id}.json`;
     this.budget.bytes -= this.index.capturedBytes;
+    this.budget.open?.delete(this);
     this.parts = [];
     this.emit({ schemaVersion: 1, index: this.index, parts, bodyEncoding: this.bodyEncoding });
   }

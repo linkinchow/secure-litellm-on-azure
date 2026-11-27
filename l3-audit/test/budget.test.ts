@@ -115,3 +115,25 @@ test('a WebSocket turn that never ends is reclaimed by the same watchdog', () =>
   session.close();
   assert.equal(records.length, 1, 'closing the session later does not emit the turn twice');
 });
+
+for (const kind of ['json', 'sse'] as const) {
+  test(`upstream reset in the middle of a ${kind} response still ends the capture`, async () => {
+    const upstream = http.createServer((request, response) => {
+      request.resume();
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': kind === 'sse' ? 'text/event-stream' : 'application/json' });
+        response.write(kind === 'sse' ? 'data: {"id":"chatcmpl-1","choices":[]}\n\n' : '{"id":"chatcmpl-1","partial');
+        setTimeout(() => response.socket?.destroy(), 100);
+      });
+    });
+    const upstreamUrl = await listen(upstream), records: RecordEnvelope[] = [], budget: Budget = { bytes: 0 };
+    const proxy = createProxy(upstreamUrl, r => records.push(r), () => ({}), budget), url = await listen(proxy);
+    try {
+      await fetch(new URL('/v1/chat/completions', url), { method: 'POST', body: '{"model":"coding"}' })
+        .then(r => r.text()).catch(() => undefined);
+      await until(() => records.length === 1);
+      assert.equal(records[0]!.index.outcome, 'incomplete');
+      assert.equal(budget.bytes, 0);
+    } finally { await close(proxy, upstream); }
+  });
+}

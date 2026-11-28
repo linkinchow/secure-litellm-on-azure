@@ -58,6 +58,7 @@ Admin Front Door / Admin 登录链路保持直连 LiteLLM，不经过新代理�
 | --- | --- |
 | 单次 HTTP 或 WSS 轮次 | 请求＋响应累计16MiB，超限保留已捕获前缀并标记 `gap` |
 | 活动采集预算 | 共享64MiB原始内容预算；JSON/base64、帧重组等有额外开销，不代表进程总内存上限。预算用尽时新调用只留索引，`gap`为`memory-budget`；客户端在上游首字节前断开也会立即结束采集、归还预算；超过30分钟仍未结束的采集（HTTP或WSS轮次）由看门狗回收，`gap`为`capture-timeout`（只回收预算，不中断调用）。健康接口报告`memoryBytes`，心跳在占用≥80%时`risk`为`audit-memory-high` |
+| HTTP 流式结果识别 | 从SSE事件中读取调用结果和响应ID，单个事件最多解析4M字符（Responses的`response.created`/`response.completed`会回显整个请求或整段回答，常达数百KB）。事件超限或不是JSON时`gap`为`invalid-sse-metadata`（UTF-8解码失败为`sse-metadata-budget`），`outcome`可能为`incomplete`，**原文仍完整保存**；之后若再出现真正的内容缺口，`gap`改为该缺口原因。旧版本此处上限为64K字符且会停止采集剩余回复 |
 | WSS 采集并发 | 每Pod最多32个被采集连接、每连接最多32个未完成轮次；超限业务仍转发，输出缺口 |
 | 分片数量 | 每个采集/帧重组最多4096个片段，防止碎片元数据耗尽内存 |
 | 待交付缓冲 | 每Pod最多1GiB或4096条记录；内存待写队列最多64MiB |

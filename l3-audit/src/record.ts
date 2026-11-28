@@ -84,6 +84,7 @@ export class Capture {
   readonly bodyEncoding = { request: 'identity', response: 'identity' };
   private parts: Array<{ direction: Part['direction']; data: Buffer }> = [];
   private finished = false;
+  private stopped = false;
   constructor(transport: Index['transport'], path: string, authorization: string | undefined,
     private readonly budget: Budget, private readonly emit: Emit) {
     const id = randomUUID(), observedAt = new Date().toISOString();
@@ -93,7 +94,12 @@ export class Capture {
       capturedBytes: 0, observedBytes: 0, contentSha256: '', blob: '', risk: '' };
   }
   get done(): boolean { return this.finished; }
-  gap(reason: string): void { if (!this.index.gap) this.index.gap = reason; }
+  // A capture gap: the saved content is incomplete from here on, so capture stops and keeps only the prefix.
+  // It replaces an earlier metadata note, because missing content matters more to an auditor.
+  gap(reason: string): void { if (!this.stopped) { this.stopped = true; this.index.gap = reason; } }
+  // A metadata note: the outcome or ids could not be read (e.g. an SSE event too large or not JSON), but the content is
+  // still captured in full. It shows in `gap` unless a capture gap takes its place.
+  note(reason: string): void { if (!this.index.gap) this.index.gap = reason; }
   setEncoding(direction: Part['direction'], value: unknown): void {
     if (value === undefined) return;
     this.bodyEncoding[direction] = typeof value === 'string' && ['identity', 'gzip', 'deflate', 'br'].includes(value)
@@ -103,7 +109,7 @@ export class Capture {
   add(direction: Part['direction'], data: Buffer): void {
     if (this.finished) return;
     this.index.observedBytes += data.length;
-    if (this.index.gap) return;
+    if (this.stopped) return;
     if (this.parts.length >= 4096) { this.gap('capture-part-limit'); return; }
     if (this.index.capturedBytes + data.length > CONTENT_LIMIT) { this.gap('content-limit'); return; }
     if (this.budget.bytes + data.length > MEMORY_LIMIT) { this.gap('memory-budget'); return; }
@@ -117,7 +123,7 @@ export class Capture {
     if (typeof body.previous_response_id === 'string') this.index.previousResponseHash = sha(body.previous_response_id);
   }
   readRequest(): void {
-    if (!this.index.gap && this.bodyEncoding.request === 'identity') {
+    if (!this.stopped && this.bodyEncoding.request === 'identity') {
       this.request(Buffer.concat(this.parts.filter(part => part.direction === 'request').map(part => part.data)));
     }
   }
@@ -128,7 +134,7 @@ export class Capture {
     }
   }
   readResponse(): void {
-    if (!this.index.gap && this.bodyEncoding.response === 'identity') {
+    if (!this.stopped && this.bodyEncoding.response === 'identity') {
       this.responseId(parse(Buffer.concat(this.parts.filter(part => part.direction === 'response').map(part => part.data))).id);
     }
   }

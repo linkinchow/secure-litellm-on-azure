@@ -5,7 +5,11 @@ import { Capture, label, object, paths, wsPaths, type Budget, type Emit, type Ou
 import { Session } from './websocket.js';
 import { signal } from './queue.js';
 
-export interface ProxyOptions { maxCaptureMs?: number; sweepMs?: number }
+export interface ProxyOptions { maxCaptureMs?: number; sweepMs?: number; maxSseEventChars?: number }
+// Responses API events echo the whole request (`response.created`) or the whole answer (`response.completed`), so one
+// event is often hundreds of KB. The parser only reads the outcome from them; past this size it gives up on the outcome
+// (gap `invalid-sse-metadata`) while the content itself is still captured in full.
+export const MAX_SSE_EVENT_CHARS = 4 * 1024 * 1024;
 // A capture holds shared memory budget until it finishes. Anything that still holds it after this long is reclaimed
 // and recorded as a gap; the call itself is left alone (business first).
 export const MAX_CAPTURE_MS = 30 * 60 * 1000;
@@ -78,7 +82,7 @@ export function createProxy(upstream: URL, emit: Emit, counters: () => unknown, 
       let metadataHealthy = true;
       const decoder = new TextDecoder('utf-8', { fatal: true });
       const parser = sse && capture?.bodyEncoding.response === 'identity' ? createParser({
-        maxBufferSize: 65536,
+        maxBufferSize: options.maxSseEventChars ?? MAX_SSE_EVENT_CHARS,
         onEvent(event) {
           if (event.data === '[DONE]') {
             if (!terminal) terminal = 'completed';
@@ -90,16 +94,16 @@ export function createProxy(upstream: URL, emit: Emit, counters: () => unknown, 
             if (value.type === 'response.completed' && object(value.response).status === 'completed') terminal = 'completed';
             if (value.type === 'error' || value.type === 'response.failed') terminal = 'response-error';
             if (value.type === 'response.incomplete') terminal = 'incomplete';
-          } catch { metadataHealthy = false; capture?.gap('invalid-sse-metadata'); }
+          } catch { metadataHealthy = false; capture?.note('invalid-sse-metadata'); }
         },
-        onError() { metadataHealthy = false; capture?.gap('invalid-sse-metadata'); },
+        onError() { metadataHealthy = false; capture?.note('invalid-sse-metadata'); },
       }) : undefined;
       const responseTap = new Transform({
         transform(chunk: Buffer, _encoding, callback) {
           if (!path.endsWith('/embeddings')) capture?.add('response', chunk);
           if (parser && metadataHealthy) {
             try { parser.feed(decoder.decode(chunk, { stream: true })); }
-            catch { metadataHealthy = false; capture?.gap('sse-metadata-budget'); }
+            catch { metadataHealthy = false; capture?.note('sse-metadata-budget'); }
           }
           callback(null, chunk);
         },
@@ -107,7 +111,7 @@ export function createProxy(upstream: URL, emit: Emit, counters: () => unknown, 
       incoming.on('end', () => {
         if (parser && metadataHealthy) {
           try { parser.feed(decoder.decode()); }
-          catch { capture?.gap('invalid-sse-metadata'); }
+          catch { capture?.note('invalid-sse-metadata'); }
         }
         if (!requestComplete) capture?.gap('request-not-complete');
         if (!sse) capture?.readResponse();

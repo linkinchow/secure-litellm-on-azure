@@ -9,7 +9,7 @@ export interface ProxyOptions { maxCaptureMs?: number; sweepMs?: number; maxSseE
 // Responses API events echo the whole request (`response.created`) or the whole answer (`response.completed`), so one
 // event is often hundreds of KB. The parser only reads the outcome from them; past this size it gives up on the outcome
 // (gap `invalid-sse-metadata`) while the content itself is still captured in full.
-export const MAX_SSE_EVENT_CHARS = 4 * 1024 * 1024;
+export const MAX_SSE_EVENT_CHARS = 1024 * 1024;
 // A capture holds shared memory budget until it finishes. Anything that still holds it after this long is reclaimed
 // and recorded as a gap; the call itself is left alone (business first).
 export const MAX_CAPTURE_MS = 30 * 60 * 1000;

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
-import { createProxy, type ProxyOptions } from '../src/proxy.js';
+import { createProxy, MAX_SSE_EVENT_CHARS, type ProxyOptions } from '../src/proxy.js';
 import { Capture, type Budget, type RecordEnvelope } from '../src/record.js';
 
 async function listen(server: http.Server): Promise<URL> {
@@ -56,6 +56,17 @@ test('Responses events far above 64K chars still give the right outcome and the 
   assert.equal(record.index.capturedBytes, record.index.observedBytes);
   assert.ok(record.index.responseHash, 'response id is read from the events');
   assert.equal(budget.bytes, 0);
+});
+
+test('the default limit reads events just under 1M chars and only notes larger ones', async () => {
+  assert.equal(MAX_SSE_EVENT_CHARS, 1024 * 1024);
+  const under = await relay(responsesStream(100_000, 900_000));
+  assert.equal(under.record.index.outcome, 'completed');
+  assert.equal(under.record.index.gap, '');
+  const over = await relay(responsesStream(100_000, 1_000_000));
+  assert.equal(over.record.index.gap, 'invalid-sse-metadata');
+  assert.equal(over.record.index.capturedBytes, over.record.index.observedBytes);
+  assert.equal(over.received.length, over.record.index.observedBytes - '{"model":"coding","stream":true}'.length);
 });
 
 test('an event above the parser limit loses only the outcome, never the content', async () => {

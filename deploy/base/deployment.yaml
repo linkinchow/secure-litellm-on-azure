@@ -75,7 +75,8 @@ spec:
               memory: 1536Mi
             limits:
               cpu: "1"
-              memory: 3Gi
+              # Working set follows load: about 2.2Gi per pod at a busy week's peak in production, so 4Gi keeps headroom.
+              memory: 4Gi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

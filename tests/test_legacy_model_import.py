@@ -200,7 +200,8 @@ class RefusalTests(LegacyImportCase):
     def test_token_named_price_fields_are_prices_not_credentials(self):
         # The contoso estate prices its GPT-5.x groups with the 272k tier and the DeepSeek cache-hit rate.
         prices = {"input_cost_per_token_above_272k_tokens": 0.0000025, "output_cost_per_token_above_272k_tokens": 0.00002,
-                  "cache_read_input_token_cost_above_272k_tokens": 0.00000025, "input_cost_per_token_cache_hit": 0.00000002}
+                  "cache_read_input_token_cost_above_272k_tokens": 0.00000025, "input_cost_per_token_cache_hit": 0.00000002,
+                  "cache_creation_input_token_cost_above_272k_tokens": 0.000005}
         summary, fragment, _ = self.run_import(self.legacy_with(info=prices))
         self.assertEqual(summary["errors"], [])
         self.assertLessEqual(prices.items(), fragment["application"]["models"][0]["modelInfo"].items())

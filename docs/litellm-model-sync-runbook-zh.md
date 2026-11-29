@@ -268,7 +268,7 @@ token provider、credential、认证 header、TLS 绕过和内部 `model_info.id
 | 超过 128k 的输入/输出 | `input_cost_per_token_above_128k_tokens`, `output_cost_per_token_above_128k_tokens` | USD/token |
 | 超过 200k 的输入/输出 | `input_cost_per_token_above_200k_tokens`, `output_cost_per_token_above_200k_tokens` | USD/token |
 | 超过 200k 的缓存 | `cache_creation_input_token_cost_above_200k_tokens`, `cache_read_input_token_cost_above_200k_tokens` | USD/token |
-| 超过 272k 的输入/输出/缓存读取 | `input_cost_per_token_above_272k_tokens`, `output_cost_per_token_above_272k_tokens`, `cache_read_input_token_cost_above_272k_tokens` | USD/token |
+| 超过 272k 的输入/输出/缓存 | `input_cost_per_token_above_272k_tokens`, `output_cost_per_token_above_272k_tokens`, `cache_creation_input_token_cost_above_272k_tokens`, `cache_read_input_token_cost_above_272k_tokens` | USD/token |
 | 缓存命中输入（DeepSeek 等） | `input_cost_per_token_cache_hit` | USD/token |
 | 图像 | `input_cost_per_image` | USD/图像 |
 | 图像 token | `input_cost_per_image_token` | USD/token |

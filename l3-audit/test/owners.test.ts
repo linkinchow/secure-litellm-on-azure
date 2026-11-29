@@ -143,6 +143,9 @@ test('administrator query joins owners and filters by user only when asked', asy
     await runAdmin(['query', '--workspace', workspace, '--user', 'a.b@example.com'], sink);
     assert.ok(!queries[0]!.includes('L3KeyOwner_CL'));
     assert.ok(queries[1]!.includes('join kind=leftouter owners on KeyHash') && !queries[1]!.includes('UserEmail =~'));
+    // A key deleted before its first snapshot has only a user ID; its email comes from the same user's other keys.
+    assert.ok(queries[1]!.includes('summarize arg_max(TimeGenerated, UserEmail) by UserId')
+      && queries[1]!.includes('UserEmail=coalesce(EmailByKey, EmailByUser)'));
     assert.ok(queries[2]!.includes("| where UserEmail =~ 'a.b@example.com' or UserId == 'a.b@example.com'"));
     await assert.rejects(runAdmin(['query', '--workspace', workspace, '--user', "x' or 1==1"], sink), /Invalid query filter/);
   } finally { mock.restoreAll(); }

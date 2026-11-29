@@ -47,11 +47,17 @@ export async function runAdmin(input: string[], sink = new AzureDelivery(setting
       [responseId && sha(responseId), 'responseHash']]
       .filter(([value]) => value).map(([value, field]) => `| where tostring(Record.${field}) == '${value}'`).join('\n');
     // Owners come from the L3KeyOwner_CL snapshots: the latest row names the key's state, and the latest
-    // non-empty email survives the user's own deletion for as long as the table keeps it.
-    const owners = `let owners = L3KeyOwner_CL | where TimeGenerated > ago(730d)
+    // non-empty email survives the user's own deletion for as long as the table keeps it. LiteLLM archives a
+    // deleted key with its user ID but no email, so a key deleted before its first snapshot borrows the email
+    // that the same user ID carries on another key.
+    const owners = `let snap = L3KeyOwner_CL | where TimeGenerated > ago(730d);
+let owners = snap
 | summarize arg_max(TimeGenerated, KeyAlias, UserId, TeamId, TeamAlias, Status, DeletedAt) by KeyHash
-| join kind=leftouter (L3KeyOwner_CL | where TimeGenerated > ago(730d) and isnotempty(UserEmail)
-  | summarize arg_max(TimeGenerated, UserEmail) by KeyHash) on KeyHash
+| join kind=leftouter (snap | where isnotempty(UserEmail)
+  | summarize arg_max(TimeGenerated, UserEmail) by KeyHash | project KeyHash, EmailByKey=UserEmail) on KeyHash
+| join kind=leftouter (snap | where isnotempty(UserEmail) and isnotempty(UserId)
+  | summarize arg_max(TimeGenerated, UserEmail) by UserId | project UserId, EmailByUser=UserEmail) on UserId
+| extend UserEmail=coalesce(EmailByKey, EmailByUser)
 | project KeyHash, KeyAlias, UserId, UserEmail, TeamId, TeamAlias, KeyStatus=Status, KeyDeletedAt=DeletedAt;
 `;
     const query = `${withOwner ? owners : ''}L3Audit_CL | where TimeGenerated > ago(${hours}h)

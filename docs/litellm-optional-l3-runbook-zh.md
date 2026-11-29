@@ -773,13 +773,17 @@ kubectl -n litellm delete job l3-owner-sync-manual
 node l3-audit/dist/src/admin.js query --workspace "$LAW_WORKSPACE_ID" --hours 168 --user "someone@example.com"
 ```
 
-门户KQL写法（关联最近状态和最近一次非空邮箱）：
+门户KQL写法（关联最近状态和最近一次非空邮箱；取不到时用同一用户ID在其他Key上的邮箱，CLI同此逻辑）：
 
 ```kusto
-let owners = L3KeyOwner_CL | where TimeGenerated > ago(730d)
+let snap = L3KeyOwner_CL | where TimeGenerated > ago(730d);
+let owners = snap
 | summarize arg_max(TimeGenerated, KeyAlias, UserId, TeamAlias, Status, DeletedAt) by KeyHash
-| join kind=leftouter (L3KeyOwner_CL | where TimeGenerated > ago(730d) and isnotempty(UserEmail)
-  | summarize arg_max(TimeGenerated, UserEmail) by KeyHash) on KeyHash;
+| join kind=leftouter (snap | where isnotempty(UserEmail)
+  | summarize arg_max(TimeGenerated, UserEmail) by KeyHash | project KeyHash, EmailByKey = UserEmail) on KeyHash
+| join kind=leftouter (snap | where isnotempty(UserEmail) and isnotempty(UserId)
+  | summarize arg_max(TimeGenerated, UserEmail) by UserId | project UserId, EmailByUser = UserEmail) on UserId
+| extend UserEmail = coalesce(EmailByKey, EmailByUser);
 L3Audit_CL | where TimeGenerated > ago(1d) | extend KeyHash = tostring(Record.keyHash)
 | where KeyHash != '' | join kind=leftouter owners on KeyHash
 | project TimeGenerated, path = tostring(Record.path), model = tostring(Record.model), UserEmail, UserId,
@@ -790,6 +794,7 @@ L3Audit_CL | where TimeGenerated > ago(1d) | extend KeyHash = tostring(Record.ke
 
 - 健康检查：`kubectl -n litellm get cronjob l3-owner-sync`和最近Job状态；连续失败时L3审计本身不受影响，只是新Key的归属滞后。
 - 新建后1小时内被调用的Key，在下一次同步前查不到归属；删除的Key由LiteLLM归档，下次同步仍会写入。
+- LiteLLM归档已删除的Key时只保留用户ID、不带邮箱：启用同步前已删除的Key没有在用时的快照，邮箱只能借用同一用户ID在其他Key上的邮箱；该用户已无其他Key或已被删除时只剩用户ID。
 - `keyHash`为空的记录（客户端未用`Authorization: Bearer`传Key）无法关联。
 - 只读Key轮换：在管理界面删除`l3-owner-sync`这把Key，重复启用第1步（Key Vault写入新版本），下次Job自动使用新版本。
 - 停用：参数`ownerSyncVaultName`改回空并重新部署和渲染；已写入的行按保留期自然过期。

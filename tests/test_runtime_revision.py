@@ -83,6 +83,7 @@ class RuntimeRevisionTests(unittest.TestCase):
             ({"LiteLLM/runtime/Dockerfile": SOURCES["LiteLLM/runtime/Dockerfile"].replace("0" * 64, "4" * 64)}, {"azure"}),
             ({"LiteLLM/runtime/application.py": "print('changed')\n"}, {"azure"}),
             ({"LiteLLM/runtime/codex_passthrough.py": "HOOK = 1\n"}, {"azure"}),
+            ({"LiteLLM/runtime/tool_schema_compat.py": "FLATTEN = 1\n"}, {"azure"}),
             ({"LiteLLM/runtime/security-requirements.txt": "anyio==4.14.3\n"}, {"azure"}),
             ({"scripts/source_supply_chain.py": "RUNTIME_CONTRACT = {'uid': 10001}\n"}, {"azure"}),
             ({"scripts/schema_runtime.py": "MODE = 'execute'\n"}, {"azure"}),

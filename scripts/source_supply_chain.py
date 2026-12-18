@@ -41,7 +41,13 @@ def callback(name):
     item = {"type": "message", "internal_chat_message_metadata_passthrough": {"content_item_metadata": []}}
     stripped = asyncio.run(hook.async_pre_call_deployment_hook({"input": [item]}, CallTypes.aresponses))
     other = asyncio.run(hook.async_pre_call_deployment_hook({"input": [item]}, CallTypes.acompletion))
-    return isinstance(hook, CustomLogger) and stripped == {"input": [{"type": "message"}]} and other is None and len(item) == 2
+    union = {"type": "object", "oneOf": [{"properties": {"a": {"type": "string"}}}, {"properties": {"b": {"type": "string"}}}]}
+    tools = [{"type": "namespace", "name": "n", "tools": [{"type": "function", "name": "f", "parameters": union}]}]
+    deepseek = asyncio.run(hook.async_pre_call_deployment_hook({"model": "DeepSeek-V4-Flash", "tools": tools}, CallTypes.aresponses))
+    gpt = asyncio.run(hook.async_pre_call_deployment_hook({"model": "gpt-6.1", "tools": tools}, CallTypes.aresponses))
+    flattened = deepseek["tools"][0]["tools"][0]["parameters"] == {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "string"}}}
+    return (isinstance(hook, CustomLogger) and stripped == {"input": [{"type": "message"}]} and other is None and len(item) == 2
+            and flattened and gpt is None and "oneOf" in union)
 print(json.dumps({
     "uid": os.getuid(),
     "versions": {name: metadata.version(name) for name in ("litellm", "anyio", "PyJWT")},

@@ -363,7 +363,9 @@ AZURE_DATABASE_URL_TEMPLATE是后续应用清单生成器应从部署输出生�
 
 处理：应用镜像内置[callbacks.py](../LiteLLM/runtime/callbacks.py)，Stage6生成的config.yaml固定包含`litellm_settings.callbacks: [LiteLLM.runtime.callbacks.codex_passthrough]`，所有部署都启用。回调只在Responses创建/compact请求选定部署后，从每条input删除该字段；在副本上修改，不改调用方对象；不记录、存储或外发正文；无该字段或非Responses调用时不做修改。Codex本地保留自己的副本，功能不受影响。它不是正文采集回调，原生Spend Logs发布只放行这一已审查回调。runtimeSettings不能增删回调；公共镜像的Kustomize静态基线不含此模块，也不注册它。
 
-边界：Azure Responses WebSocket由LiteLLM原生逐帧转发，帧不经过该hook，未覆盖；如WebSocket出现同样400，客户端先使用HTTP Responses（`supports_websockets = false`）。镜像源码检查会在构建出的镜像内按代理相同方式加载并执行该回调；回调位于`LiteLLM/runtime`，改动会改变后端运行时修订；上线仍需重新构建签名镜像、刷新Stage5回执、重新发布Stage6，并用真实Codex请求验证。
+DeepSeek工具参数格式：Codex桌面版（ChatGPT桌面应用，Codex 26.12起）自带插件`codex-app-tools`，其中`automation_update`、`remove_attachment`两个工具的`parameters`顶层是`oneOf`（分支经`$ref`指向`$defs`）。Azure GPT部署接受；Azure DeepSeek（如DeepSeek-V4-Flash）拒绝整个请求，400 `invalid_function_parameters`：“schema must have type 'object' and not have 'oneOf'/'anyOf'/'allOf'/'enum'/'const'/'not' at the top level”，`param`指向`tools[N].tools[M].parameters`。CLI不带这些工具，不受影响。同一回调用[tool_schema_compat.py](../LiteLLM/runtime/tool_schema_compat.py)处理：仅当选定部署的模型名或`base_model`含`deepseek`（不区分大小写）、且为Responses请求时，把顶层形状不被接受的function工具（含`namespace`内的工具）改写成一个`type: object`：合并各分支属性（同名枚举取并集，定义不同的改为属性内`anyOf`），`required`只保留所有分支共同必填的字段，保留`$defs`使内部`$ref`仍可解析，`strict: true`改为`false`。参数约束变宽，具体参数仍由客户端校验。其他工具、其他模型（含GPT）及非Responses调用不变。临时规避：桌面版关闭“Codex app tools”插件（`[plugins."codex-app-tools@openai-bundled"] enabled = false`），代价是模型不能再创建计划任务、管理对话附件。识别只看部署模型名和`base_model`，部署名不含`deepseek`的DeepSeek部署不会被改写，上线前需用真实请求确认。
+
+边界：Azure Responses WebSocket由LiteLLM原生逐帧转发，帧不经过该hook，未覆盖（DeepSeek本就要求客户端关闭WebSocket）；如WebSocket出现同样400，客户端先使用HTTP Responses（`supports_websockets = false`）。镜像源码检查会在构建出的镜像内按代理相同方式加载并执行该回调；回调位于`LiteLLM/runtime`，改动会改变后端运行时修订；上线仍需重新构建签名镜像、刷新Stage5回执、重新发布Stage6，并用真实Codex请求验证。
 
 ### Stage7代理身份基础设施
 

@@ -17,7 +17,7 @@ RUNTIME_DOCKERIGNORE = ROOT / "LiteLLM/runtime/Dockerfile.dockerignore"
 HARDENING_REQUIREMENTS = ROOT / "LiteLLM/runtime/security-requirements.txt"
 RUNTIME_CONTRACT = {
     "uid": 10001,
-    "versions": {"litellm": "1.104.8", "anyio": "4.14.2", "PyJWT": "2.15.0"},
+    "versions": {"litellm": "1.104.8", "anyio": "4.14.2", "PyJWT": "2.15.0", "pypdf": "6.21.4", "oauthlib": "4.0.1", "pyasn1": "0.6.5", "dnspython": "2.9.2"},
     "gpt6": {"gpt-6.1": True, "azure/gpt-6.1": True},
     "catalog": {"azure/gpt-6-astra": True, "azure/gpt-6-sol": True, "azure/gpt-6-luna": True},
     "customDeploymentConfig": "AzureOpenAIGPT5Config",
@@ -50,7 +50,7 @@ def callback(name):
             and flattened and gpt is None and "oneOf" in union)
 print(json.dumps({
     "uid": os.getuid(),
-    "versions": {name: metadata.version(name) for name in ("litellm", "anyio", "PyJWT")},
+    "versions": {name: metadata.version(name) for name in ("litellm", "anyio", "PyJWT", "pypdf", "oauthlib", "pyasn1", "dnspython")},
     "gpt6": {name: OpenAIGPT5Config.is_model_gpt_6_plus_model(name) for name in models},
     "catalog": {name: name in litellm.model_cost for name in catalog},
     "customDeploymentConfig": type(custom).__name__,

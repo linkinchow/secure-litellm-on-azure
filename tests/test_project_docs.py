@@ -550,7 +550,8 @@ class ProjectDocumentationTests(unittest.TestCase):
         self.assertEqual(source_image(), "docker.litellm.ai/berriai/litellm@" + digest)
         self.assertEqual(EXPECTED_DIGEST, digest)
         self.assertEqual(APPROVED_DIGEST, digest)
-        self.assertEqual(RUNTIME_CONTRACT["versions"], {"litellm": "1.104.8", "anyio": "4.14.2", "PyJWT": "2.15.0"})
+        self.assertEqual(RUNTIME_CONTRACT["versions"], {"litellm": "1.104.8", "anyio": "4.14.2", "PyJWT": "2.15.0",
+                                                     "pypdf": "6.21.4", "oauthlib": "4.0.1", "pyasn1": "0.6.5", "dnspython": "2.9.2"})
         self.assertTrue(all(RUNTIME_CONTRACT["gpt6"].values()))
         self.assertTrue(all(RUNTIME_CONTRACT["catalog"].values()))
         promotion = yaml.load((ROOT / ".github/workflows/promote-litellm-image.yml").read_text(), Loader=yaml.BaseLoader)

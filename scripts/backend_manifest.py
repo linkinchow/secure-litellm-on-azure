@@ -101,7 +101,11 @@ def render_backend_manifest(config, platform, versions, host, endpoint_subnet):
     runtime = apply_runtime_settings(runtime, runtime_overrides(config))
     config_text = yaml.safe_dump(runtime, sort_keys=False)
     config_name = "litellm-config-" + hashlib.sha256(config_text.encode()).hexdigest()[:12]
-    config_map = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": config_name, "namespace": "litellm"}, "data": {"config.yaml": config_text}}
+    # Immutable like the runtime-config and model-sync ConfigMaps of the same content-hash name. All of them are applied
+    # server-side by the same field manager, so a Stage 6 object without `immutable` would ask Kubernetes to clear the
+    # field those workflows set, which it refuses ("field is immutable when `immutable` is set"). The name changes with
+    # the content, so immutability never blocks a real configuration change.
+    config_map = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": config_name, "namespace": "litellm"}, "immutable": True, "data": {"config.yaml": config_text}}
     deployment = yaml.safe_load((ROOT / "deploy/base/deployment.yaml").read_text())
     deployment["spec"].pop("replicas", None)
     deployment["spec"].update(minReadySeconds=30, progressDeadlineSeconds=900)

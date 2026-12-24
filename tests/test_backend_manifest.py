@@ -213,6 +213,23 @@ class BackendManifestTests(unittest.TestCase):
         self.assertEqual(stage_fingerprint(native, 4), stage_fingerprint(renamed, 4))
         self.assertEqual(stage_fingerprint(native, 5), stage_fingerprint(renamed, 5))
 
+    def test_stage6_config_map_is_the_same_object_runtime_config_creates(self):
+        # A runtime-config or model-sync change leaves an immutable ConfigMap; a later Stage 6 with the same runtime
+        # content renders the same name and must render the same object, or the server-side apply tries to clear
+        # `immutable` and fails.
+        from scripts.model_sync_runtime import configuration_payload
+        config = backend_customer()
+        config["application"]["runtimeSettings"] = {"general_settings": {"disable_budget_reservation": True}}
+        platform = {"keyVaultName": "synthetic-backend", "workloadIdentityClientId": "33333333-3333-4333-8333-333333333333", "workloadIdentityPrincipalId": "44444444-4444-4444-8444-444444444444", "managedRedisHostName": "synthetic.westus.redis.azure.net"}
+        versions = {name: {"id": f"https://synthetic-backend.vault.azure.net/secrets/{name}/" + "a" * 32, "version": "a" * 32} for name in BACKEND_SECRETS}
+        documents = render_backend_manifest(config, platform, versions, "synthetic.postgres.database.azure.com", "10.30.8.0/24")
+        stage6 = next(item for item in documents if item["kind"] == "ConfigMap" and item["metadata"]["name"].startswith("litellm-config-"))
+        self.assertIs(stage6["immutable"], True)
+        self.assertTrue(yaml.safe_load(stage6["data"]["config.yaml"])["general_settings"]["disable_budget_reservation"])
+        current = {"deploymentUid": "u", "deploymentResourceVersion": "1", "configMapName": "litellm-config-old", "volumeIndex": 0, "runtime": {}}
+        runtime_config = configuration_payload(yaml.safe_load(stage6["data"]["config.yaml"]), current)["configMap"]
+        self.assertEqual(runtime_config, stage6)
+
     def test_publisher_uses_generated_documents_and_rejects_manual_override(self):
         config = backend_customer()
         platform = {"keyVaultName": "synthetic-backend", "workloadIdentityClientId": "33333333-3333-4333-8333-333333333333", "workloadIdentityPrincipalId": "44444444-4444-4444-8444-444444444444", "managedRedisHostName": "synthetic.westus.redis.azure.net"}

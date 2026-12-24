@@ -20,6 +20,7 @@
 
 这不是热加载：滚动期间新旧 Pod 可以暂时同时存在。HPA 可在既有批准范围内调整副本数。
 后续完整应用部署也读取 `application.runtimeSettings`，不会恢复已关闭的环境凭据登录。
+本流程与 Stage 6 渲染的 LiteLLM ConfigMap 都是不可变（`immutable: true`）、按内容哈希命名的同一对象，所以执行后再跑 Stage 6 不会因 ConfigMap 字段冲突失败。
 计划会列出受影响的 Stage 6–9 配置指纹；本操作不自动刷新阶段验收、下游回执或推理证据。
 
 ## 2. 支持的字段

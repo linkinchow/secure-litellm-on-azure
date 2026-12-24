@@ -32,6 +32,7 @@ patch 仅合并明确提供的叶子字段。省略表示保留，不支持 `nul
 | `general_settings` | `disable_env_credential_login` | 布尔；仅 native 模式 |
 | `general_settings` | `ui_access_mode` | `all` / `admin_only` |
 | `general_settings` | `apply_user_budget_to_team_keys` | 布尔；`true` 时团队 Key 也检查持有人的用户预算（LiteLLM 默认只检查 Key、团队和成员预算） |
+| `general_settings` | `disable_budget_reservation` | 布尔；`true` 时关闭 LiteLLM 的预算预占，只按已记录的实际花费判断预算。默认（预占开启）每个请求开始前按最高可能花费预占额度（输入按原价、不计缓存折扣，输出在未指定上限时按 16,384 token），预算检查读取“实际花费 + 进行中请求的预占”，接近额度时大上下文并发请求会被提前拒绝（422 `ExceededBudget`）。关闭后不再提前拒绝，但同一主体的并发请求可能使花费略超额度 |
 | `litellm_settings` | `drop_params`、`modify_params`、`force_ipv4` | 布尔 |
 | `litellm_settings` | `set_verbose` | 只允许 `false`，不能开启敏感调试日志 |
 | `litellm_settings` | `request_timeout` | 有限正数 |

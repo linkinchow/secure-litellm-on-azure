@@ -2,6 +2,7 @@
 
 Pinned source: https://github.com/BerriAI/litellm/blob/v1.104.8/
   litellm/proxy/_types.py (GeneralSettings)
+  litellm/proxy/auth/user_api_key_auth.py (_reserve_budget_after_common_checks: disable_budget_reservation)
   litellm/proxy/proxy_server.py (ProxyConfig.load_config)
   litellm/__init__.py, litellm/constants.py, litellm/_logging.py (globals)
   litellm/router.py (Router.__init__), litellm/types/litellm_params.py (strategies)
@@ -26,7 +27,10 @@ ROUTING_STRATEGIES = frozenset({
     "usage-based-routing-v2", "latency-based-routing", "cost-based-routing",
 })
 SUPPORTED_FIELDS = {
-    "general_settings": frozenset({"disable_env_credential_login", "ui_access_mode", "apply_user_budget_to_team_keys"}),
+    "general_settings": frozenset({
+        "disable_env_credential_login", "ui_access_mode", "apply_user_budget_to_team_keys",
+        "disable_budget_reservation",
+    }),
     "litellm_settings": frozenset({
         "request_timeout", "drop_params", "modify_params", "force_ipv4", "set_verbose",
         "timezone", "budget_reset_time",
@@ -38,7 +42,7 @@ SUPPORTED_FIELDS = {
 }
 _BOOLEANS = frozenset({
     "disable_env_credential_login", "drop_params", "modify_params", "force_ipv4",
-    "enable_pre_call_checks", "apply_user_budget_to_team_keys",
+    "enable_pre_call_checks", "apply_user_budget_to_team_keys", "disable_budget_reservation",
 })
 _INTEGERS = frozenset({"num_retries", "allowed_fails"})
 _POSITIVE_NUMBERS = frozenset({"request_timeout", "timeout", "stream_timeout"})

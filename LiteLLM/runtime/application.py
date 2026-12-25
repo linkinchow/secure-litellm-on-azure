@@ -14,8 +14,8 @@ import yaml
 from LiteLLM.runtime.azure_postgresql import DatabaseAuthError, database_url_template, install_prisma_adapter, workload_identity_tokens
 
 
-UTILS_SHA256 = "da34d8122f16023f935fa2389c51007aca7238dd48c77b271ca2947e576c4be0"
-SERVER_SHA256 = "926644751f749b40eb579124b9efb1d783c1a674f382baab668b90bff027ecc6"
+UTILS_SHA256 = "8b97958ed67758cbe31e91d73e2d60f1bb2c173ccd138eeb0e49be9d38b818c8"
+SERVER_SHA256 = "bb51c3dd4bcf5bec2d5e3cdd3a1d303681dee8bfd870bcecbfcea1e3eef215bf"
 REQUIRED_VIEWS = ("LiteLLM_VerificationTokenView", "MonthlyGlobalSpend", "Last30dKeysBySpend", "Last30dModelsBySpend", "MonthlyGlobalSpendPerKey", "MonthlyGlobalSpendPerUserPerKey", "Last30dTopEndUsersSpend", "DailyTagSpend")
 REQUIRED_TABLES = ("LiteLLM_VerificationToken", "LiteLLM_TeamTable", "LiteLLM_UserTable", "LiteLLM_SpendLogs", "_prisma_migrations")
 

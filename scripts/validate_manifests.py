@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-EXPECTED_DIGEST = "sha256:6cc08e60be3e4ebf0cfb41ef23aed97e9ba4f61702d1e95e533f47ee6d67865f"
+EXPECTED_DIGEST = "sha256:3cb4df70b7ef8029c6b8cbf7421b11b96e4eee9636bb8e49bdf47f4737eef35c"
 
 
 def fail(message: str) -> None:

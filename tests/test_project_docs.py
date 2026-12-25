@@ -27,6 +27,7 @@ READMES = (
     "local_execution/stage2-9-guide-zh.md",
     "docs/litellm-1.104.0-upgrade-validation-2026-10-07.md",
     "docs/litellm-1.104.8-upgrade-validation-2026-10-28.md",
+    "docs/litellm-1.108.33-upgrade-validation-2026-12-25.md",
     "docs/litellm-model-sync-runbook-zh.md",
     "docs/litellm-security-hardening-implementation-roadmap-zh.md",
     "docs/litellm-security-hardening-change-list-zh.md",
@@ -118,7 +119,7 @@ class ProjectDocumentationTests(unittest.TestCase):
             with self.subTest(document=name):
                 self.assertIn("2026-10-09", text)
                 self.assertRegex(text, r"(?i)west\s*us\s*3")
-                for token in ("native", "1.104.8", "Balanced_B0", "10000", "SocketAddr"):
+                for token in ("native", "1.108.33", "Balanced_B0", "10000", "SocketAddr"):
                     self.assertIn(token, text)
 
     def test_retired_stage_documents_have_no_remaining_references(self):
@@ -541,16 +542,16 @@ class ProjectDocumentationTests(unittest.TestCase):
                     self.assertEqual(output.getvalue(), "")
                 self.assertNotIn("private-sentinel", output.getvalue())
 
-    def test_litellm_1104_runtime_upgrade_contract_is_aligned(self):
+    def test_litellm_1108_runtime_upgrade_contract_is_aligned(self):
         from scripts.source_supply_chain import RUNTIME_CONTRACT, source_image
         from scripts.validate_manifests import EXPECTED_DIGEST
         from scripts.validate_stage6 import APPROVED_DIGEST
 
-        digest = "sha256:6cc08e60be3e4ebf0cfb41ef23aed97e9ba4f61702d1e95e533f47ee6d67865f"
+        digest = "sha256:3cb4df70b7ef8029c6b8cbf7421b11b96e4eee9636bb8e49bdf47f4737eef35c"
         self.assertEqual(source_image(), "docker.litellm.ai/berriai/litellm@" + digest)
         self.assertEqual(EXPECTED_DIGEST, digest)
         self.assertEqual(APPROVED_DIGEST, digest)
-        self.assertEqual(RUNTIME_CONTRACT["versions"], {"litellm": "1.104.8", "anyio": "4.14.2", "PyJWT": "2.15.0",
+        self.assertEqual(RUNTIME_CONTRACT["versions"], {"litellm": "1.108.33", "anyio": "4.14.2", "PyJWT": "2.15.0",
                                                      "pypdf": "6.21.4", "oauthlib": "4.0.1", "pyasn1": "0.6.5", "dnspython": "2.9.2"})
         self.assertTrue(all(RUNTIME_CONTRACT["gpt6"].values()))
         self.assertTrue(all(RUNTIME_CONTRACT["catalog"].values()))
@@ -558,11 +559,11 @@ class ProjectDocumentationTests(unittest.TestCase):
         inputs = promotion["on"]["workflow_dispatch"]["inputs"]
         self.assertEqual(inputs["source_image"]["default"], "docker.litellm.ai/berriai/litellm@" + digest)
         self.assertEqual(inputs["environment"]["default"], "test")
-        self.assertEqual(inputs["target_tag"]["default"], "litellm-azure:1.104.8")
+        self.assertEqual(inputs["target_tag"]["default"], "litellm-azure:1.108.33")
         self.assertEqual(inputs["build_azure_runtime"]["default"], "true")
         self.assertIn("docker.litellm.ai/berriai/litellm@" + digest, (ROOT / ".github/workflows/ci.yml").read_text())
-        evidence = (ROOT / "docs/litellm-1.104.8-upgrade-validation-2026-10-28.md").read_text()
-        for required in (digest, "CVE-2026-102268", "gpt-6.1", "189", "operator-managed", "e82a3c646908ba0a6ee0beddc4310d7a6cac4065"):
+        evidence = (ROOT / "docs/litellm-1.108.33-upgrade-validation-2026-12-25.md").read_text()
+        for required in (digest, "GHSA-pr9m-xfj5-j534", "GHSA-6g5v-v6mm-qqfv", "gpt-6.1", "222", "operator-managed", "COMMENT_ONLY_REWRITES"):
             self.assertIn(required, evidence)
 
     def test_runner_connectivity_workflow_example_and_runbook_stay_aligned(self):

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from LiteLLM.runtime.azure_postgresql import DatabaseAuthError
-from LiteLLM.runtime.schema_migration import check_history, state_fingerprint, unapproved_schema_diff
+from LiteLLM.runtime.schema_migration import COMMENT_ONLY_REWRITES, check_history, state_fingerprint, unapproved_schema_diff
 
 
 class SchemaMigrationTests(unittest.TestCase):
@@ -49,6 +49,24 @@ class SchemaMigrationTests(unittest.TestCase):
             check_history(self.assets, [], [], "migration")
         with self.assertRaises(DatabaseAuthError):
             check_history(self.assets, [self.record, self.record], ["existing"], "migration")
+
+    def test_comment_only_rewrites_accept_only_the_known_old_checksum(self):
+        name, (old, new) = next(iter(COMMENT_ONLY_REWRITES.items()))
+        assets = {"migrations": [{"name": "first", "sha256": "a" * 64}, {"name": name, "sha256": new}, {"name": "later", "sha256": "c" * 64}]}
+        applied = [self.record, {"name": name, "checksum": old, "finished": True, "rolledBack": False}]
+        self.assertEqual(check_history(assets, applied, ["existing"], "migration"), ["later"])
+        self.assertEqual(check_history(assets, [self.record, {**applied[1], "checksum": new}], ["existing"], "migration"), ["later"])
+        for checksum in ("f" * 64, "a" * 64):
+            with self.subTest(checksum=checksum), self.assertRaises(DatabaseAuthError):
+                check_history(assets, [self.record, {**applied[1], "checksum": checksum}], ["existing"], "migration")
+        # The old checksum is only accepted while the image ships the reviewed rewrite.
+        other_image = {"migrations": [assets["migrations"][0], {"name": name, "sha256": "d" * 64}, assets["migrations"][2]]}
+        with self.assertRaises(DatabaseAuthError):
+            check_history(other_image, applied, ["existing"], "migration")
+        # The old checksum is accepted for that migration name only.
+        renamed = {"migrations": [{"name": "first", "sha256": "a" * 64}, {"name": "unrelated", "sha256": new}]}
+        with self.assertRaises(DatabaseAuthError):
+            check_history(renamed, [self.record, {**applied[1], "name": "unrelated"}], ["existing"], "migration")
 
     def test_state_fingerprint_binds_history_and_assets(self):
         first = state_fingerprint(self.assets, {"history": []})

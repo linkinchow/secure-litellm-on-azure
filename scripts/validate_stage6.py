@@ -11,7 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGE6 = ROOT / "deploy/components/stage6-ha"
-APPROVED_DIGEST = "sha256:6cc08e60be3e4ebf0cfb41ef23aed97e9ba4f61702d1e95e533f47ee6d67865f"
+APPROVED_DIGEST = "sha256:3cb4df70b7ef8029c6b8cbf7421b11b96e4eee9636bb8e49bdf47f4737eef35c"
 AFFINITY_CHECKS = {
     "encrypted_content_affinity",
     "responses_api_deployment_check",

@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 
-PRISMA_WRAPPER_SHA256 = "ae2a2de72c1f7462c23fe68cba688f74a5a669c597df84aeeea9ad43af24e976"
-DATABASE_SETTINGS_SHA256 = "b4fb9c12850a99856e1b222a2a39f4ac4efa22e630995b0c1e1ab33e0d73818e"
+PRISMA_WRAPPER_SHA256 = "b0eb9c435fa705c0880750fcffbaeb99ba8d8ff497164947c3262685d051a773"
+DATABASE_SETTINGS_SHA256 = "dafde79ab2036ac407a2401837f7cc408f676e4e46e73bb4dd9cb6a742f3d895"
 DATABASE_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
 
 

@@ -17,8 +17,8 @@ from LiteLLM.runtime.azure_postgresql import DatabaseAuthError, database_url_tem
 
 
 SCHEMA_PATH = Path("/app/litellm-proxy-extras/litellm_proxy_extras/schema.prisma")
-SCHEMA_SHA256 = "dbb02f20858ed397ea83b0dfabe2d3cfe59ef658976fdcde373c5baad33df387"
-VIEWS_SHA256 = "6118f5eba52c8e3a56accc8973b80b44d53e87f90e7d578ca14be0e8b39c66ad"
+SCHEMA_SHA256 = "6ed7e0e43cc3b127b6074448f286fc8215ae39b2965c4050bdd3003c9eec7838"
+VIEWS_SHA256 = "d14b118228321b6b7e05546aa4347a51ec9f5d6384e0f91a1f4a5902c09c06af"
 # SHA256 of ordered, active {name, sha256} rows from reviewed source databases.
 SUPPORTED_SOURCE_HISTORIES = {
     "0a730273fd745521b36008b01816142d92294792667a6a5c046147e0821e0dbb": 141,
@@ -30,6 +30,19 @@ SUPPORTED_SOURCE_HISTORIES = {
 OPERATOR_MANAGED_SPEND_LOG_INDEXES = {
     "LiteLLM_SpendLogs_litellm_call_id_idx": ("litellm_call_id",),
     "LiteLLM_SpendLogs_api_key_startTime_idx": ("api_key", "startTime"),
+}
+# Upstream rewrote these two no-op migrations ("SELECT 1;") in 1.108 to add explanatory comments, so databases that
+# applied them on an earlier release carry the old checksum. Accept exactly that old checksum, and only while the image
+# ships the reviewed new file; any other mismatch is still refused.
+COMMENT_ONLY_REWRITES = {
+    "20260823000000_add_spend_logs_api_key_starttime_index": (
+        "b4e0497804e46e0a0b0b8c31975b062152d551bac49c3c2e80932567b4085dcd",
+        "2ae38bee90bda6ecc16d6cfc4cd6c33344b47557a4ed1b35eaabf58b02540ce0",
+    ),
+    "20260831120001_spend_logs_litellm_call_id_index": (
+        "b4e0497804e46e0a0b0b8c31975b062152d551bac49c3c2e80932567b4085dcd",
+        "7166fd213126f8dcbd6d1ecdf0d2851cdd55abf5e518242f2f44bb6b100a872d",
+    ),
 }
 CREATE_SPEND_LOG_INDEX = re.compile(
     r'^CREATE\s+INDEX\s+"(?P<index>[^"]+)"\s+'
@@ -63,6 +76,15 @@ def migration_assets():
     return {"schemaSha256": SCHEMA_SHA256, "viewsSha256": VIEWS_SHA256, "runtimeCode": runtime, "migrations": [{"name": path.parent.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in files]}
 
 
+def applied_matches(name, checksum, expected):
+    if name not in expected:
+        return False
+    if checksum == expected[name]:
+        return True
+    rewrite = COMMENT_ONLY_REWRITES.get(name)
+    return rewrite is not None and checksum == rewrite[0] and expected[name] == rewrite[1]
+
+
 def check_history(assets, history, tables, mode):
     expected = {item["name"]: item["sha256"] for item in assets["migrations"]}
     active = []
@@ -86,7 +108,7 @@ def check_history(assets, history, tables, mode):
                 remaining = [name for name in ordered if name not in inherited]
                 tail = active[count:]
                 for index, item in enumerate(tail):
-                    if index >= len(remaining) or item["name"] != remaining[index] or item["checksum"] != expected.get(item["name"]):
+                    if index >= len(remaining) or item["name"] != remaining[index] or not applied_matches(item["name"], item["checksum"], expected):
                         raise DatabaseAuthError("Database migrations after the approved source history differ from the target image")
                 pending = remaining[len(tail):]
                 break
@@ -97,7 +119,7 @@ def check_history(assets, history, tables, mode):
     if pending is None:
         finished = []
         for item in active:
-            if item["name"] not in expected or item["checksum"] != expected[item["name"]] or item["name"] in finished:
+            if not applied_matches(item["name"], item["checksum"], expected) or item["name"] in finished:
                 raise DatabaseAuthError("Database migration history differs from the approved image")
             finished.append(item["name"])
         if finished != ordered[:len(finished)]:

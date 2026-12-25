@@ -203,25 +203,33 @@ def runtime_config_handoff(document, live):
     volume's configMap name, and no manager other than llmgw-migration owns spec fields (apart from the
     restartedAt annotation of `kubectl rollout restart`, which the manifest never sets). Anything else keeps the
     normal conflict so it is reviewed separately.
+
+    An emergency `kubectl rollout undo` records the restored template under the manager "kubectl". It is handed
+    back the same way when that manager owns nothing in the spec but this manifest's container images and
+    ConfigMap pointers, so the next approved Stage 6 can bring the Deployment back under the workflow.
     """
     if document.get("kind") != "Deployment" or not live:
         return False
     managers = live.get("metadata", {}).get("managedFields")
     require(isinstance(managers, list) and managers,
             "Deployment ownership metadata is missing; read it with --show-managed-fields")
-    patched = [entry for entry in managers if entry.get("manager") == "kubectl-patch" and entry.get("fieldsV1", {}).get("f:spec")]
+    patched = [entry for entry in managers if entry.get("manager") in {"kubectl-patch", "kubectl"} and entry.get("fieldsV1", {}).get("f:spec")]
     if not patched:
         return False
     volumes = document.get("spec", {}).get("template", {}).get("spec", {}).get("volumes", [])
     pointers = {("f:template", "f:spec", "f:volumes", "k:" + json.dumps({"name": volume["name"]}, separators=(",", ":")),
                  "f:configMap", "f:name") for volume in volumes if "configMap" in volume}
     restarted = {("f:template", "f:metadata", "f:annotations", "f:kubectl.kubernetes.io/restartedAt")}
+    containers = document.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+    images = {("f:template", "f:spec", "f:containers", "k:" + json.dumps({"name": container["name"]}, separators=(",", ":")), "f:image")
+              for container in containers if container.get("name")}
+    undone = pointers | images
     for entry in managers:
         spec = entry.get("fieldsV1", {}).get("f:spec")
         if not spec or entry.get("manager") == "llmgw-migration" or entry.get("subresource") == "status":
             continue
         paths = set(_leaf_paths(spec))
-        allowed = pointers if entry.get("manager") == "kubectl-patch" else restarted if entry.get("manager") == "kubectl-rollout" else set()
+        allowed = {"kubectl-patch": pointers, "kubectl-rollout": restarted, "kubectl": undone}.get(entry.get("manager"), set())
         if not paths <= allowed:
             return False
     require(live["metadata"].get("uid") and live["metadata"].get("resourceVersion"),

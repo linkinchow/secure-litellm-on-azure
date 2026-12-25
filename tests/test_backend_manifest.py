@@ -283,6 +283,34 @@ class BackendManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "show-managed-fields"):
             runtime_config_handoff(document, {"metadata": {"uid": "uid-1", "resourceVersion": "42"}})
 
+    def test_rollout_undo_image_is_taken_back_only_when_it_is_the_sole_foreign_field(self):
+        document = {"kind": "Deployment", "metadata": {"name": "litellm"},
+                    "spec": {"template": {"spec": {"containers": [{"name": "litellm", "image": "registry/litellm-azure@sha256:" + "b" * 64}],
+                                                   "volumes": [{"name": "config", "configMap": {"name": "litellm-config-new"}}]}}}}
+        image = {"f:template": {"f:spec": {"f:containers": {'k:{"name":"litellm"}': {"f:image": {}}}}}}
+
+        def live(*entries):
+            return {"metadata": {"uid": "uid-1", "resourceVersion": "42", "managedFields": [
+                {"manager": "llmgw-migration", "operation": "Apply", "fieldsV1": {"f:spec": {"f:replicas": {}, "f:template": {}}}},
+                *entries]}}
+
+        undo = {"manager": "kubectl", "operation": "Update", "fieldsV1": {"f:spec": image}}
+        self.assertTrue(runtime_config_handoff(document, live(undo)))
+        both = copy.deepcopy(undo)
+        both["fieldsV1"]["f:spec"]["f:template"]["f:spec"]["f:volumes"] = {'k:{"name":"config"}': {"f:configMap": {"f:name": {}}}}
+        self.assertTrue(runtime_config_handoff(document, live(both)), "an undo may also restore the ConfigMap pointer")
+        replicas = copy.deepcopy(undo)
+        replicas["fieldsV1"]["f:spec"]["f:replicas"] = {}
+        selector = copy.deepcopy(undo)
+        selector["fieldsV1"]["f:spec"]["f:template"]["f:spec"]["f:nodeSelector"] = {}
+        sidecar = copy.deepcopy(undo)
+        sidecar["fieldsV1"]["f:spec"]["f:template"]["f:spec"]["f:containers"]['k:{"name":"sidecar"}'] = {"f:image": {}}
+        for wider in (replicas, selector, sidecar):
+            with self.subTest(fields=list(wider["fieldsV1"]["f:spec"])):
+                self.assertFalse(runtime_config_handoff(document, live(wider)))
+        edited = {"manager": "kubectl-edit", "operation": "Update", "fieldsV1": {"f:spec": image}}
+        self.assertFalse(runtime_config_handoff(document, live(edited)), "only the undo manager qualifies")
+
     def test_stage6_forces_only_the_deployment_whose_pointer_a_runtime_config_change_set(self):
         config = backend_customer()
         platform = {"keyVaultName": "synthetic-backend", "workloadIdentityClientId": "33333333-3333-4333-8333-333333333333", "workloadIdentityPrincipalId": "44444444-4444-4444-8444-444444444444", "managedRedisHostName": "synthetic.westus.redis.azure.net"}

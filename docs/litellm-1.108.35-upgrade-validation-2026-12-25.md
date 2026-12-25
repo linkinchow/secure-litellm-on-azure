@@ -1,24 +1,26 @@
-# LiteLLM 1.108.33升级验证
+# LiteLLM 1.108.35升级验证
 
 > 核对日期：2026-12-25。本文记录离线镜像核对、仓库门禁与演练环境验证。客户生产发布另行批准。
 
 ## 1. 选择结论
 
-运行基线从LiteLLM `1.104.8`升级到长期支持分支（LTS）补丁版`1.108.33`，固定镜像为：
+> 首轮演练（第3节）使用`1.108.33`（`sha256:3cb4df70b7ef8029c6b8cbf7421b11b96e4eee9636bb8e49bdf47f4737eef35c`）。2026-12-25晚确认LTS已发布`1.108.34`/`1.108.35`，离线对比`1.108.35`与`1.108.33`：222个迁移及整体哈希相同，6个固定哈希的上游文件逐一相同，pypdf/filelock/ddtrace/redis版本相同；基础层glibc更新到2.44-r39；无新安全公告；`1.108.34`起SSO/JWT首次登录按邮箱精确匹配（#60606，本项目管理界面使用用户名密码登录）。因此目标改为`1.108.35`，并补做第3.1节验证。LTS线`1.108`计划支持到约2027-02-10，下一LTS预计为`1.120`。
+
+运行基线从LiteLLM `1.104.8`升级到长期支持分支（LTS）补丁版`1.108.35`，固定镜像为：
 
 ```text
-docker.litellm.ai/berriai/litellm@sha256:3cb4df70b7ef8029c6b8cbf7421b11b96e4eee9636bb8e49bdf47f4737eef35c
+docker.litellm.ai/berriai/litellm@sha256:131a01b2ca3ae85d279c5d99b5e97de4aceaee3167d15de8fd344baef80d3556
 ```
 
-- `docker.litellm.ai/berriai/litellm:v1.108.33`、`ghcr.io/berriai/litellm:v1.108.33`、`docker.io/litellm/litellm:v1.108.33`解析为同一OCI index digest（`linux/amd64`、`linux/arm64`及attestation）。不使用`lts`、`latest`、dev或RC标签。
+- `docker.litellm.ai/berriai/litellm:v1.108.35`解析为上述OCI index digest（2026-12-25时与`lts`标签相同）（`linux/amd64`、`linux/arm64`及attestation）。不使用`lts`、`latest`、dev或RC标签。
 - 升级原因：2026-12-18上游安全公告批次。`1.104.8`位于全部受影响范围内：
   - GHSA-pr9m-xfj5-j534（无凭据经认证失败的Spend Log查询注入获取`proxy_admin`，修复于`1.108.21`/`1.111.1`）；
   - GHSA-6g5v-v6mm-qqfv（大小写混写表单`Content-Type`绕过请求体检查，读取主密钥等环境变量）；
   - GHSA-w3rf-r5cc-8jcg（Spend Log注入与`custom_code` Guardrail沙箱逃逸）；
   - GHSA-9wxp-g93x-vmcv（无凭据伪造花费）；
   - GHSA-p8hg-wgxh-3m7x（OAuth2 MCP发现SSRF）。
-  后四项修复于`1.108.33`、`1.112.9`、`1.113.7`、`1.114.1`。
-- 选择LTS分支而非`1.112.9`/`1.113.7`/`1.114.1`：安全修复相同；与`1.104.8`跨度最小；LTS持续接收安全回移植；`1.110`起上游改用Rust Redis客户端，2026-12-01测试（`1.110.4`）中该客户端不支持AKS工作负载身份连接仅Entra的Redis，计数会退化为单Pod。`1.108.33`仍为Python `redis` 5.3.1，镜像中无`NativeRedisClient`。
+  后四项修复于`1.108.33`、`1.112.9`、`1.113.7`、`1.114.1`；`1.108.35`为同一LTS线之后的补丁版。
+- 选择LTS分支而非`1.112.9`/`1.113.7`/`1.114.1`：安全修复相同；与`1.104.8`跨度最小；LTS持续接收安全回移植；`1.110`起上游改用Rust Redis客户端，2026-12-01测试（`1.110.4`）中该客户端不支持AKS工作负载身份连接仅Entra的Redis，计数会退化为单Pod。`1.108.35`仍为Python `redis` 5.3.1，镜像中无`NativeRedisClient`。
 
 ## 2. 镜像内容核对（与`1.104.8`对比）
 
@@ -71,6 +73,10 @@ Stage3 `runtime`合同改为LiteLLM `1.108.33`，AnyIO `4.14.2`、PyJWT `2.15.0`
 - **应急回退**：`kubectl rollout undo deploy/litellm`约2分40秒回到`1.104.8`，迁移后的数据库上请求全部200。
 - **回退后恢复框架管理**：rollout undo把镜像字段记在字段管理者`kubectl`名下，下一次S6 server-side apply冲突停止。`runtime_config_handoff`扩展为接受仅拥有本清单容器镜像与ConfigMap指针的`kubectl`条目后，完整链路（S5→S9）把网关重新部署回`1.108.33`，`kubectl`字段归属被接管，之后的S6 plan `exit=0`，回归与端到端测试再次全部通过。
 - **彻底回退**（恢复到迁移前数据库）只能用PostgreSQL时间点恢复，作为最后手段，未演练。
+
+### 3.1 补丁版1.108.35补充验证
+
+（进行中）
 
 ## 4. 客户发布注意事项
 

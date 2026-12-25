@@ -14,7 +14,7 @@ API/Admin通过Azure Front Door Premium分别连接两条PLS和两个私有入�
 
 客户端API base为`https://<api-domain>/v1`，`model`填写LiteLLM `model_name`别名（托管映射中的`modelGroup`），不是Azure deployment name。入口仅开放固定Responses/Chat/Embedding推理路径，**不开放`/v1/models`**；不能把模型列表请求被拒绝当作推理不可用。
 
-源镜像固定为**1.108.33**；派生镜像digest、秘密版本、身份权限、续期、真实运行与审计/恢复验证仍是门禁。上述有限实测不证明所有UI、客户端协议、生产容量、迁移数据或Stage0–9已签收。迁移、Entra代理和production路径保留各自批准及验收要求；当前greenfield native执行顺序见[本地Stage2–9指南](../local_execution/stage2-9-guide-zh.md)，不需要为此补做旧环境备份、Stage1或Stage7。
+源镜像固定为**1.108.35**；派生镜像digest、秘密版本、身份权限、续期、真实运行与审计/恢复验证仍是门禁。上述有限实测不证明所有UI、客户端协议、生产容量、迁移数据或Stage0–9已签收。迁移、Entra代理和production路径保留各自批准及验收要求；当前greenfield native执行顺序见[本地Stage2–9指南](../local_execution/stage2-9-guide-zh.md)，不需要为此补做旧环境备份、Stage1或Stage7。
 
 ## 先开始演练
 

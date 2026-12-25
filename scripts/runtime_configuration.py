@@ -1,6 +1,6 @@
-"""Closed, non-secret runtime override subset for public LiteLLM v1.108.33.
+"""Closed, non-secret runtime override subset for public LiteLLM v1.108.35.
 
-Pinned source: https://github.com/BerriAI/litellm/blob/v1.108.33/
+Pinned source: https://github.com/BerriAI/litellm/blob/v1.108.35/
   litellm/proxy/_types.py (GeneralSettings)
   litellm/proxy/auth/user_api_key_auth.py (_reserve_budget_after_common_checks: disable_budget_reservation)
   litellm/proxy/proxy_server.py (ProxyConfig.load_config)

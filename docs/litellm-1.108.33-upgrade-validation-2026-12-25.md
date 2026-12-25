@@ -40,6 +40,8 @@ Azure数据库适配器依赖的上游内部接口逐项核对：`PrismaWrapper`
 
 新增33个迁移（2026-09-15至2026-11-22），均为新增表、列、索引或触发器。另有两个旧迁移`20260823000000_add_spend_logs_api_key_starttime_index`、`20260831120001_spend_logs_litellm_call_id_index`在新版只增加注释，SQL仍为`SELECT 1;`，但文件哈希变化。已在这两个迁移上执行过旧版本的数据库保存旧校验值，因此`schema_migration.py`新增`COMMENT_ONLY_REWRITES`：仅对这两个迁移名、仅在镜像文件为审阅过的新哈希时，接受旧校验值`b4e0497804e46e0a0b0b8c31975b062152d551bac49c3c2e80932567b4085dcd`（`SELECT 1;\n`）。其他不一致仍拒绝。
 
+LTS分支回补了两个时间戳早于`1.104.8`已执行迁移的新迁移：`20260915000000_add_background_interaction_settlement`、`20260921190000_agent_identity`（`1.104.8`最后一个迁移为`20260923000000_add_agent_kill_switch`）。Prisma `migrate deploy`将其作为待执行迁移补执行，但原迁移检查要求严格按顺序追加，演练环境首次S5 plan因此停止（"Database migrations after the approved source history differ from the target image"）。`schema_migration.py`新增`LTS_BACKFILLED_MIGRATIONS`，只允许这两个迁移名乱序；其他迁移仍须按顺序追加，未知名称、重复或校验值不符仍拒绝。每次升级都需重新审阅该集合。
+
 这两个SpendLogs索引在新版由上游迁移作业于`migrate deploy`后另行构建；本项目不运行上游迁移作业，应用进程也禁用schema更新，因此两条索引继续作为operator-managed索引处理（`OPERATOR_MANAGED_SPEND_LOG_INDEXES`不变）。
 
 ### 运行时合同

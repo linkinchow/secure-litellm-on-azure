@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from LiteLLM.runtime.azure_postgresql import DatabaseAuthError
-from LiteLLM.runtime.schema_migration import COMMENT_ONLY_REWRITES, check_history, state_fingerprint, unapproved_schema_diff
+from LiteLLM.runtime.schema_migration import COMMENT_ONLY_REWRITES, LTS_BACKFILLED_MIGRATIONS, check_history, state_fingerprint, unapproved_schema_diff
 
 
 class SchemaMigrationTests(unittest.TestCase):
@@ -67,6 +67,25 @@ class SchemaMigrationTests(unittest.TestCase):
         renamed = {"migrations": [{"name": "first", "sha256": "a" * 64}, {"name": "unrelated", "sha256": new}]}
         with self.assertRaises(DatabaseAuthError):
             check_history(renamed, [self.record, {**applied[1], "name": "unrelated"}], ["existing"], "migration")
+
+    def test_lts_backfilled_migrations_may_apply_out_of_order_only_by_name(self):
+        backfill = sorted(LTS_BACKFILLED_MIGRATIONS)[0]
+        assets = {"migrations": [{"name": "first", "sha256": "a" * 64}, {"name": backfill, "sha256": "b" * 64}, {"name": "third", "sha256": "c" * 64}, {"name": "fourth", "sha256": "e" * 64}]}
+        done = {"finished": True, "rolledBack": False}
+        first, third = {"name": "first", "checksum": "a" * 64, **done}, {"name": "third", "checksum": "c" * 64, **done}
+        late = {"name": backfill, "checksum": "b" * 64, **done}
+        # Upgrading database: the backfilled migration is pending even though a later one already ran.
+        self.assertEqual(check_history(assets, [first, third], ["existing"], "migration"), [backfill, "fourth"])
+        # After migrate deploy it was applied last; history is accepted as complete apart from new work.
+        self.assertEqual(check_history(assets, [first, third, late], ["existing"], "migration"), ["fourth"])
+        self.assertEqual(check_history(assets, [first, third, late, {"name": "fourth", "checksum": "e" * 64, **done}], ["existing"], "migration"), [])
+        # Any other name out of order, a duplicate or a wrong checksum still fails.
+        for history in ([first, {"name": "fourth", "checksum": "e" * 64, **done}], [first, third, late, late], [first, third, {**late, "checksum": "f" * 64}]):
+            with self.subTest(history=[item["name"] for item in history]), self.assertRaises(DatabaseAuthError):
+                check_history(assets, history, ["existing"], "migration")
+        strict = {"migrations": [assets["migrations"][0], {"name": "plain", "sha256": "b" * 64}, assets["migrations"][2]]}
+        with self.assertRaises(DatabaseAuthError):
+            check_history(strict, [first, third], ["existing"], "migration")
 
     def test_state_fingerprint_binds_history_and_assets(self):
         first = state_fingerprint(self.assets, {"history": []})

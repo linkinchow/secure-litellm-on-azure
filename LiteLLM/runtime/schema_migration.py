@@ -44,6 +44,12 @@ COMMENT_ONLY_REWRITES = {
         "7166fd213126f8dcbd6d1ecdf0d2851cdd55abf5e518242f2f44bb6b100a872d",
     ),
 }
+# Migrations the 1.108 LTS line backfilled with timestamps older than migrations 1.104.8 already applied. Prisma
+# applies them as pending; they are the only names allowed out of order. Review this set on every upgrade.
+LTS_BACKFILLED_MIGRATIONS = frozenset({
+    "20260915000000_add_background_interaction_settlement",
+    "20260921190000_agent_identity",
+})
 CREATE_SPEND_LOG_INDEX = re.compile(
     r'^CREATE\s+INDEX\s+"(?P<index>[^"]+)"\s+'
     r'ON\s+(?:"public"\.)?"LiteLLM_SpendLogs"\s*\((?P<columns>[^)]*)\)\s*$',
@@ -107,10 +113,15 @@ def check_history(assets, history, tables, mode):
                     raise DatabaseAuthError("Approved source migration history contains unsupported names")
                 remaining = [name for name in ordered if name not in inherited]
                 tail = active[count:]
-                for index, item in enumerate(tail):
-                    if index >= len(remaining) or item["name"] != remaining[index] or not applied_matches(item["name"], item["checksum"], expected):
+                strict = [name for name in remaining if name not in LTS_BACKFILLED_MIGRATIONS]
+                applied_strict = [item for item in tail if item["name"] not in LTS_BACKFILLED_MIGRATIONS]
+                for index, item in enumerate(applied_strict):
+                    if index >= len(strict) or item["name"] != strict[index]:
                         raise DatabaseAuthError("Database migrations after the approved source history differ from the target image")
-                pending = remaining[len(tail):]
+                tail_names = [item["name"] for item in tail]
+                if len(set(tail_names)) != len(tail_names) or any(not applied_matches(item["name"], item["checksum"], expected) for item in tail):
+                    raise DatabaseAuthError("Database migrations after the approved source history differ from the target image")
+                pending = [name for name in remaining if name not in tail_names]
                 break
         else:
             pending = None
@@ -122,9 +133,11 @@ def check_history(assets, history, tables, mode):
             if not applied_matches(item["name"], item["checksum"], expected) or item["name"] in finished:
                 raise DatabaseAuthError("Database migration history differs from the approved image")
             finished.append(item["name"])
-        if finished != ordered[:len(finished)]:
+        strict_finished = [name for name in finished if name not in LTS_BACKFILLED_MIGRATIONS]
+        strict_ordered = [name for name in ordered if name not in LTS_BACKFILLED_MIGRATIONS]
+        if strict_finished != strict_ordered[:len(strict_finished)]:
             raise DatabaseAuthError("Migration history must be an ordered prefix of the approved release or a verified source upgrade")
-        pending = ordered[len(finished):]
+        pending = [name for name in ordered if name not in finished]
     if tables and not active:
         raise DatabaseAuthError("Existing database has no compatible migration history; automatic baseline is forbidden")
     if mode == "migration" and not tables:

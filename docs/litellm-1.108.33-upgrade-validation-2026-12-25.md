@@ -48,6 +48,32 @@ LTS分支回补了两个时间戳早于`1.104.8`已执行迁移的新迁移：`2
 
 Stage3 `runtime`合同改为LiteLLM `1.108.33`，AnyIO `4.14.2`、PyJWT `2.15.0`及pypdf/oauthlib/pyasn1/dnspython版本不变（上游已自带相同版本，派生层固定保留为防回退约束）。`gpt-6.1`系列识别、`AzureOpenAIGPT5Config`选择及GPT-6 Astra/Sol/Luna目录项要求不变，在派生镜像构建时于镜像内校验（结果见第3节）。
 
-## 3. 演练环境验证
+## 3. 演练环境验证（2026-12-25 22:00～23:25 北京时间）
 
-（进行中，见下文更新）
+演练环境为客户同构的私有AKS网关（3副本、仅Entra的PostgreSQL与Redis、L3审计、App Gateway入口），升级前运行`1.104.8`。
+
+| 步骤 | 结果 |
+| --- | --- |
+| Runner CI | 864个测试，仅2个已知ERROR；Traefik container OK；L3 46/0（首轮有1次已知不稳定SSE用例失败，复跑两次均46/0，L3代码未改） |
+| 派生镜像 | `stage4-promote-backend-image`构建、签名、CRITICAL扫描通过；镜像内运行时合同与回调导入通过（`litellm 1.108.33`、`callbacks ok`）。`pip check`仅报上游自带的`litellm-admin-mcp`/`mcp`版本冲突（上游原镜像相同，未使用MCP）。Trivy HIGH 9：glibc系统包8、pypdf `CVE-2026-150312`（修复版7.2.0，另行评估） |
+| S5 schema plan（首次） | 被迁移顺序检查拦截，原因为LTS回补迁移（见第2节），新增`LTS_BACKFILLED_MIGRATIONS`后通过，待执行33个 |
+| S5 schema execute | 33个迁移137秒完成，事后`prisma migrate diff`校验通过。迁移后旧`1.104.8` Pod在新schema上请求全部200、无数据库错误 |
+| S5 secrets / S6 / S8 / S9 | 51 / 289 / 63 / 70秒，全部`exit=0`；S6滚动后新Pod启动门禁（上游文件哈希、Azure数据库适配器、schema检查）通过 |
+| 模型回归（Pod内） | gpt-5.5、gpt-6.2-sol、DeepSeek-V4-Flash各5项（Responses、带工具含DeepSeek `oneOf`拍平、流式、`reasoning`、Chat）共15项全部200 |
+| 端到端（公网入口→App Gateway→L3→网关） | Responses/流式/Chat 200；WebSocket两轮（`previous_response_id`）第二轮正确回答，L3记录`wss` 101 completed；DeepSeek带`reasoning.effort` 200 |
+| 安全回归 | JSON请求体带`api_base`：401拒绝；大小写混写表单/多段`Content-Type`：按表单解析返回400，未按JSON执行或转发；无效Key携带伪造guardrail成本：401 |
+| 预算 | `disable_budget_reservation: true`在新版仍生效（大请求进行中小请求200）；超额422 `ExceededBudget` |
+| 其他 | Redis（仅Entra）`ping`正常、日志无Redis错误或熔断；`/health/readiness` db connected；`/ui/` 200；管理API正常；Spend Logs正常记录花费 |
+
+### 回退演练
+
+- **走框架回退到`1.104.8`不可行**：旧镜像的S5检查不接受222个迁移的历史（"Database migrations after the approved source history differ from the target image"），S6要求匹配的S5回执。
+- **应急回退**：`kubectl rollout undo deploy/litellm`约2分40秒回到`1.104.8`，迁移后的数据库上请求全部200。
+- **回退后恢复框架管理**：rollout undo把镜像字段记在字段管理者`kubectl`名下，下一次S6 server-side apply冲突停止。`runtime_config_handoff`扩展为接受仅拥有本清单容器镜像与ConfigMap指针的`kubectl`条目后，完整链路（S5→S9）把网关重新部署回`1.108.33`，`kubectl`字段归属被接管，之后的S6 plan `exit=0`，回归与端到端测试再次全部通过。
+- **彻底回退**（恢复到迁移前数据库）只能用PostgreSQL时间点恢复，作为最后手段，未演练。
+
+## 4. 客户发布注意事项
+
+- `runner_chain.sh`遇到待执行迁移会停止（为常规发布设计）。升级发布须单独执行S5 schema：先plan、核对33个待执行迁移，再按plan哈希execute；之后再跑S5 secrets→S6→S8→S9。
+- 发布前记录UTC时间作为时间点恢复的基准；PostgreSQL自动备份应覆盖该时间点。
+- 应急回退用`kubectl rollout undo`；恢复后按正常链路重新发布即可（需本次框架修改）。
